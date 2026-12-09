@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Environment variables & local secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Build outputs
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Local runtime state & test artifacts
+server/data/
+data/portal-tracker.json
+.playwright-mcp/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

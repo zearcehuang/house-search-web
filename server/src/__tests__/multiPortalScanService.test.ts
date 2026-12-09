@@ -1,0 +1,281 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import type {
+  IPortalAdapter,
+  PortalFetchOutcome,
+  PortalScanQuery,
+} from '../adapters/portals/portalAdapter.js';
+import { createApp } from '../app.js';
+import { TtlCache } from '../services/cacheService.js';
+import { MultiPortalScanService } from '../services/multiPortalScanService.js';
+import { PortalTrackerStore } from '../services/portalTrackerStore.js';
+
+describe('MultiPortalScanService & Portal Routes', () => {
+  it('merges cross-platform duplicates, computes price spread, excludes storefronts, and filters Tier 0-2', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'portal-tracker-'));
+    const tracker = new PortalTrackerStore(path.join(tmpDir, 'tracker.json'));
+    const service = new MultiPortalScanService(undefined, new TtlCache(), tracker);
+
+    const res = await service.scan({
+      portals: ['591', 'rakuya', 'sinyi', 'yungching', 'etwarm', 'hbhousing'],
+      cityCode: 'B',
+      rooms: [2, 3],
+      buildingTypes: [],
+      builderTiers: ['tier0', 'tier1', 'tier2'],
+      builderIds: [],
+      includeSubsidiaries: true,
+      hasParking: true,
+      excludeNonResidential: true,
+      newOnly: false,
+      priceDropOnly: false,
+      multiPortalOnly: false,
+      sortBy: 'portal_count',
+      source: 'mock',
+      forceRefresh: true,
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    const liren = res.value.items.find((i) => i.communityName === '理仁柏舍');
+    expect(liren).toBeDefined();
+    expect(liren?.portalCount).toBe(3);
+    expect(liren?.minPrice).toBe(3620);
+    expect(liren?.maxPrice).toBe(3680);
+    expect(liren?.builderMatch?.tier).toBe('tier0');
+    expect(liren?.builderMatch?.isSubsidiary).toBe(true);
+    expect(liren?.isNew).toBe(true);
+
+    // Storefront must be excluded
+    expect(res.value.items.some((i) => i.title.includes('金店面'))).toBe(false);
+
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('filters by hasParking and spreads identical district coordinates via spiral jitter', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'portal-jitter-'));
+    const tracker = new PortalTrackerStore(path.join(tmpDir, 'tracker.json'));
+
+    const stubAdapter: IPortalAdapter = {
+      meta: {
+        id: '591',
+        name: '591 售屋網',
+        shortName: '591',
+        domain: 'sale.591.com.tw',
+        supportsLiveSsr: true,
+      },
+      buildSearchUrl: () => 'https://sale.591.com.tw/',
+      fetchLive: async (_query: PortalScanQuery): Promise<PortalFetchOutcome> => ({
+        id: '591',
+        name: '591 售屋網',
+        status: 'live',
+        searchUrl: 'https://sale.591.com.tw/',
+        message: 'ok',
+        durationMs: 5,
+        items: [
+          {
+            portalId: '591',
+            portalName: '591 售屋網',
+            externalId: 'a1',
+            title: '新莊副都心三房含車位',
+            communityName: '新莊副都心A',
+            builderName: null,
+            city: '新北市',
+            district: '新莊區',
+            address: '中央路100號',
+            totalPrice: 2200,
+            unitPrice: 55,
+            totalPing: 40,
+            rooms: 3,
+            livingRooms: 2,
+            bathrooms: 2,
+            floor: 8,
+            totalFloor: 15,
+            houseAge: 5,
+            buildingCategory: 0,
+            categoryLabel: '大樓',
+            hasParking: true,
+            parkingStatus: 'yes',
+            latitude: 25.0375,
+            longitude: 121.4503,
+            coordinateQuality: 'district',
+            coverImage: '',
+            url: 'https://sale.591.com.tw/home/house/detail/2/1.html',
+            updatedText: '1分鐘前',
+            tags: ['含車位'],
+          },
+          {
+            portalId: '591',
+            portalName: '591 售屋網',
+            externalId: 'a2',
+            title: '新莊中正路二房含車位',
+            communityName: '新莊中正B',
+            builderName: null,
+            city: '新北市',
+            district: '新莊區',
+            address: '中正路200號',
+            totalPrice: 1650,
+            unitPrice: 52,
+            totalPing: 31.7,
+            rooms: 2,
+            livingRooms: 1,
+            bathrooms: 1,
+            floor: 6,
+            totalFloor: 12,
+            houseAge: 7,
+            buildingCategory: 0,
+            categoryLabel: '大樓',
+            hasParking: true,
+            parkingStatus: 'yes',
+            latitude: 25.0375,
+            longitude: 121.4503,
+            coordinateQuality: 'district',
+            coverImage: '',
+            url: 'https://sale.591.com.tw/home/house/detail/2/2.html',
+            updatedText: '2分鐘前',
+            tags: ['含車位'],
+          },
+          {
+            portalId: '591',
+            portalName: '591 售屋網',
+            externalId: 'a3',
+            title: '新莊無車位雅緻二房',
+            communityName: '新莊幸福C',
+            builderName: null,
+            city: '新北市',
+            district: '新莊區',
+            address: '幸福路50號',
+            totalPrice: 1280,
+            unitPrice: 49,
+            totalPing: 26,
+            rooms: 2,
+            livingRooms: 1,
+            bathrooms: 1,
+            floor: 4,
+            totalFloor: 10,
+            houseAge: 12,
+            buildingCategory: 0,
+            categoryLabel: '大樓',
+            hasParking: false,
+            parkingStatus: 'no',
+            latitude: 25.0375,
+            longitude: 121.4503,
+            coordinateQuality: 'district',
+            coverImage: '',
+            url: 'https://sale.591.com.tw/home/house/detail/2/3.html',
+            updatedText: '3分鐘前',
+            tags: [],
+          },
+        ],
+      }),
+    };
+
+    const service = new MultiPortalScanService([stubAdapter], new TtlCache(), tracker);
+
+    const withParking = await service.scan({
+      portals: ['591'],
+      cityCode: 'F',
+      postCode: '242',
+      rooms: [2, 3],
+      buildingTypes: [],
+      builderTiers: [],
+      builderIds: [],
+      includeSubsidiaries: true,
+      hasParking: true,
+      excludeNonResidential: true,
+      newOnly: false,
+      priceDropOnly: false,
+      multiPortalOnly: false,
+      sortBy: 'newest',
+      source: 'auto',
+      forceRefresh: true,
+    });
+
+    expect(withParking.ok).toBe(true);
+    if (!withParking.ok) return;
+    expect(withParking.value.items).toHaveLength(2);
+    expect(withParking.value.items.every((i) => i.hasParking)).toBe(true);
+    // Identical district-center markers must be spread apart so pins do not overlap
+    const [first, second] = withParking.value.items;
+    const samePoint = first.latitude === second.latitude && first.longitude === second.longitude;
+    expect(samePoint).toBe(false);
+
+    const withoutParkingFilter = await service.scan({
+      portals: ['591'],
+      cityCode: 'F',
+      postCode: '242',
+      rooms: [2, 3],
+      buildingTypes: [],
+      builderTiers: [],
+      builderIds: [],
+      includeSubsidiaries: true,
+      hasParking: false,
+      excludeNonResidential: true,
+      newOnly: false,
+      priceDropOnly: false,
+      multiPortalOnly: false,
+      sortBy: 'newest',
+      source: 'auto',
+      forceRefresh: true,
+    });
+
+    expect(withoutParkingFilter.ok).toBe(true);
+    if (!withoutParkingFilter.ok) return;
+    expect(withoutParkingFilter.value.items).toHaveLength(3);
+
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('tracks price drop on subsequent scan via PortalTrackerStore', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'portal-drop-'));
+    const tracker = new PortalTrackerStore(path.join(tmpDir, 'tracker.json'));
+
+    const first = await tracker.evaluateAndRecordBatch(
+      [{ dedupeKey: '台中市西屯區理仁柏舍|36|F19|R3', price: 3680, portalIds: ['591'] }],
+      new Date('2026-12-01T00:00:00Z')
+    );
+    expect(first.get('台中市西屯區理仁柏舍|36|F19|R3')?.isNew).toBe(true);
+    expect(first.get('台中市西屯區理仁柏舍|36|F19|R3')?.isPriceDropped).toBe(false);
+
+    const second = await tracker.evaluateAndRecordBatch(
+      [{ dedupeKey: '台中市西屯區理仁柏舍|36|F19|R3', price: 3580, portalIds: ['591', 'sinyi'] }],
+      new Date('2026-12-09T00:00:00Z')
+    );
+    const eval2 = second.get('台中市西屯區理仁柏舍|36|F19|R3');
+    expect(eval2?.isNew).toBe(false);
+    expect(eval2?.isPriceDropped).toBe(true);
+    expect(eval2?.priceDropAmount).toBe(100);
+
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('exposes /api/v1/portals and validates /api/v1/portals/scan parameters', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'portal-api-'));
+    const multiPortalService = new MultiPortalScanService(
+      undefined,
+      new TtlCache(),
+      new PortalTrackerStore(path.join(tmpDir, 'tracker.json'))
+    );
+    const app = createApp({ multiPortalService, disableRateLimit: true });
+
+    const catalogRes = await request(app).get('/api/v1/portals');
+    expect(catalogRes.status).toBe(200);
+    expect(catalogRes.body.portals).toHaveLength(6);
+
+    const scanRes = await request(app).get(
+      '/api/v1/portals/scan?cityCode=F&postCode=242&source=mock'
+    );
+    expect(scanRes.status).toBe(200);
+    expect(scanRes.body.portalStatuses).toHaveLength(6);
+    expect(scanRes.body.items.length).toBeGreaterThan(0);
+
+    const badRes = await request(app).get('/api/v1/portals/scan?portals=unknown_site');
+    expect(badRes.status).toBe(400);
+    expect(badRes.headers['content-type']).toContain('application/problem+json');
+
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+});

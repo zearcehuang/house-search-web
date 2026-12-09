@@ -1,0 +1,17 @@
+{
+  "name": "house-search-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Taiwan for-sale house search web app with interactive map, Tier 0-2 builder filtering, and favorite search presets",
+  "scripts": {
+    "dev": "concurrently -n server,client -c cyan,green \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "test": "npm --prefix server run test && npm --prefix client run test",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

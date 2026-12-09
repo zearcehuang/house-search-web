@@ -1,0 +1,77 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@layer base {
+  body {
+    font-family: "Noto Sans TC", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+}
+
+/* Custom Leaflet price pill & community marker overrides */
+.custom-price-marker {
+  background: transparent;
+  border: none;
+}
+
+.price-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: #ffffff;
+  background-color: #1e293b;
+  border: 2px solid #ffffff;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.28);
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.price-pill.tier-0 {
+  background-color: #b45309;
+}
+
+.price-pill.tier-1 {
+  background-color: #1d4ed8;
+}
+
+.price-pill.tier-2 {
+  background-color: #0f766e;
+}
+
+.price-pill.highlighted {
+  transform: scale(1.16);
+  background-color: #e11d48;
+  z-index: 1000;
+}
+
+.community-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #0f172a;
+  background-color: #ffffff;
+  border: 1.5px solid #2563eb;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.22);
+}
+
+.community-pill .count-badge {
+  background-color: #2563eb;
+  color: #ffffff;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.leaflet-container {
+  font-family: "Noto Sans TC", sans-serif;
+  z-index: 1;
+}
