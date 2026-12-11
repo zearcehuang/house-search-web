@@ -1,6 +1,14 @@
 import type { BuilderMatchDto } from './dto.js';
 
-export type PortalId = '591' | 'rakuya' | 'sinyi' | 'yungching' | 'etwarm' | 'hbhousing';
+export type PortalId =
+  | '591'
+  | 'housefun'
+  | 'houseprice'
+  | 'hbhousing'
+  | 'rakuya'
+  | 'sinyi'
+  | 'yungching'
+  | 'etwarm';
 
 export type PortalFetchState = 'live' | 'blocked' | 'csr-only' | 'error' | 'mock';
 
@@ -14,6 +22,7 @@ export interface PortalMetaDto {
   readonly shortName: string;
   readonly domain: string;
   readonly supportsLiveSsr: boolean;
+  readonly pageSize?: number;
 }
 
 export interface PortalStatusDto {
@@ -24,6 +33,11 @@ export interface PortalStatusDto {
   readonly searchUrl: string;
   readonly message: string;
   readonly durationMs: number;
+  readonly pagesFetched?: number;
+  readonly hasMore?: boolean;
+  readonly estimatedTotal?: number;
+  readonly cached?: boolean;
+  readonly stale?: boolean;
 }
 
 export interface PortalOfferDto {
@@ -116,4 +130,8 @@ export interface PortalScanResponseDto {
   readonly scannedAt: string;
   readonly cached: boolean;
   readonly dataSource: 'auto' | 'live' | 'mock' | 'mixed';
+  readonly maxPages?: number;
+  readonly hasMorePages?: boolean;
+  readonly completedTasks?: number;
+  readonly totalTasks?: number;
 }

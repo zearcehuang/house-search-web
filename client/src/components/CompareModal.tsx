@@ -1,4 +1,5 @@
 import { Award, Trash2, X } from 'lucide-react';
+import { useEffect } from 'react';
 import type { Listing } from '../types/housing';
 import {
   formatBuildingType,
@@ -28,6 +29,15 @@ export function CompareModal({
   onClearAll,
   onSelectListing,
 }: CompareModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const minPrice = items.length > 0 ? Math.min(...items.map((i) => i.totalPrice)) : null;

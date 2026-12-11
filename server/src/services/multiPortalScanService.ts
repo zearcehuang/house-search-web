@@ -1,5 +1,7 @@
 import { FiveNineOneAdapter } from '../adapters/portals/fiveNineOneAdapter.js';
 import { HbhousingAdapter } from '../adapters/portals/hbhousingAdapter.js';
+import { HousefunAdapter } from '../adapters/portals/housefunAdapter.js';
+import { HousepriceAdapter } from '../adapters/portals/housepriceAdapter.js';
 import { getMockPortalListings } from '../adapters/portals/mockPortalListings.js';
 import type { IPortalAdapter, PortalFetchOutcome, PortalScanQuery } from '../adapters/portals/portalAdapter.js';
 import {
@@ -9,12 +11,19 @@ import {
   YungchingPortalAdapter,
 } from '../adapters/portals/standardPortalAdapters.js';
 import { env } from '../config/env.js';
-import { applySpiralJitter, findDistrictRecord } from '../data/taiwanLocations.js';
+import {
+  applySpiralJitter,
+  approxDistanceKm,
+  findDistrictRecord,
+  findSubareaById,
+} from '../data/taiwanLocations.js';
 import type { PortalScanParams } from '../schemas/portalSchemas.js';
+import type { SubareaOptionDto } from '../types/dto.js';
 import type {
   AggregatedPortalListingDto,
   CoordinateQuality,
   ParkingStatus,
+  PortalFetchState,
   PortalId,
   PortalListingRaw,
   PortalMetaDto,
@@ -32,6 +41,20 @@ import { satisfiesBuilderFilter } from './builderMatcher.js';
 import { TtlCache } from './cacheService.js';
 import { PortalTrackerStore } from './portalTrackerStore.js';
 
+const MAX_ALLOWED_PAGES = 8;
+const DEFAULT_MAX_PAGES = 3;
+const STREAM_COALESCE_MS = 60;
+
+export type PortalScanInput = Omit<PortalScanParams, 'maxPages'> & {
+  readonly maxPages?: number;
+};
+
+interface CachedPageResult {
+  readonly outcome: PortalFetchOutcome;
+  readonly cached: boolean;
+  readonly stale: boolean;
+}
+
 export class MultiPortalScanService {
   private readonly adapters: ReadonlyMap<PortalId, IPortalAdapter>;
   private readonly cache: TtlCache;
@@ -39,16 +62,18 @@ export class MultiPortalScanService {
 
   constructor(
     adapters?: readonly IPortalAdapter[],
-    cache = new TtlCache(200),
+    cache = new TtlCache(1000),
     tracker = new PortalTrackerStore()
   ) {
     const list: readonly IPortalAdapter[] = adapters ?? [
       new FiveNineOneAdapter(),
+      new HousefunAdapter(),
+      new HousepriceAdapter(),
+      new HbhousingAdapter(),
       new RakuyaPortalAdapter(),
       new SinyiPortalAdapter(),
       new YungchingPortalAdapter(),
       new EtwarmPortalAdapter(),
-      new HbhousingAdapter(),
     ];
     this.adapters = new Map(list.map((a) => [a.meta.id, a]));
     this.cache = cache;
@@ -59,7 +84,32 @@ export class MultiPortalScanService {
     return Array.from(this.adapters.values()).map((a) => a.meta);
   }
 
-  async scan(params: PortalScanParams): Promise<Result<PortalScanResponseDto>> {
+  async scan(
+    input: PortalScanInput,
+    signal?: AbortSignal
+  ): Promise<Result<PortalScanResponseDto>> {
+    return this.executeScan(input, undefined, signal);
+  }
+
+  async scanStream(
+    input: PortalScanInput,
+    onProgress: (snapshot: PortalScanResponseDto) => void,
+    signal?: AbortSignal
+  ): Promise<Result<PortalScanResponseDto>> {
+    return this.executeScan(input, onProgress, signal);
+  }
+
+  private async executeScan(
+    input: PortalScanInput,
+    onProgress?: (snapshot: PortalScanResponseDto) => void,
+    signal?: AbortSignal
+  ): Promise<Result<PortalScanResponseDto>> {
+    const maxPages = Math.min(
+      MAX_ALLOWED_PAGES,
+      Math.max(1, input.maxPages ?? DEFAULT_MAX_PAGES)
+    );
+    const params: PortalScanParams = { ...input, maxPages };
+
     const selectedAdapters = params.portals
       .map((id) => this.adapters.get(id))
       .filter((a): a is IPortalAdapter => Boolean(a));
@@ -82,46 +132,293 @@ export class MultiPortalScanService {
       keyword: params.keyword,
     };
 
-    const rawCacheKey = JSON.stringify({
-      portals: params.portals,
-      cityCode: params.cityCode,
-      postCode: params.postCode ?? '',
-      rooms: params.rooms,
-      hasParking: params.hasParking,
-      minPrice: params.minPrice ?? '',
-      maxPrice: params.maxPrice ?? '',
-      source: params.source,
-    });
-
-    let cached = false;
-    let outcomes: readonly PortalFetchOutcome[];
-    const cachedOutcomes = params.forceRefresh
-      ? undefined
-      : this.cache.get<readonly PortalFetchOutcome[]>(rawCacheKey);
-
-    if (cachedOutcomes) {
-      outcomes = cachedOutcomes;
-      cached = true;
-    } else {
-      outcomes = await Promise.all(
-        selectedAdapters.map((adapter) => this.fetchPortal(adapter, scanQuery, params.source))
-      );
-      this.cache.set(rawCacheKey, outcomes, env.PORTAL_CACHE_TTL_SECONDS);
+    const pageResultsByPortal = new Map<PortalId, Map<number, CachedPageResult>>();
+    for (const adapter of selectedAdapters) {
+      pageResultsByPortal.set(adapter.meta.id, new Map());
     }
 
-    const portalStatuses: PortalStatusDto[] = outcomes.map((o) => ({
-      id: o.id,
-      name: o.name,
-      status: o.status,
-      fetchedCount: o.items.length,
-      searchUrl: o.searchUrl,
-      message: o.message,
-      durationMs: o.durationMs,
-    }));
+    if (params.source === 'mock') {
+      for (const adapter of selectedAdapters) {
+        const mockItems = getMockPortalListings(adapter.meta.id, scanQuery.cityCode, scanQuery.postCode);
+        pageResultsByPortal.get(adapter.meta.id)?.set(1, {
+          outcome: {
+            id: adapter.meta.id,
+            name: adapter.meta.name,
+            status: 'mock',
+            items: mockItems,
+            searchUrl: adapter.buildSearchUrl(scanQuery, 1),
+            message: `離線範例模式（${mockItems.length} 筆）`,
+            durationMs: 2,
+            page: 1,
+            hasMore: false,
+          },
+          cached: false,
+          stale: false,
+        });
+      }
 
-    const allRaw: PortalListingRaw[] = outcomes.flatMap((o) => o.items);
+      const response = await this.buildScanResponse(
+        selectedAdapters,
+        pageResultsByPortal,
+        params,
+        scanQuery,
+        expectedDistrict?.name,
+        selectedAdapters.length,
+        selectedAdapters.length
+      );
+      onProgress?.(response);
+      return ok(response);
+    }
+
+    // Resolve direct-link (non-SSR) portals synchronously in 0ms without any HTTP overhead.
+    const liveTasks: Array<{ readonly adapter: IPortalAdapter; readonly page: number }> = [];
+    for (const adapter of selectedAdapters) {
+      if (!adapter.meta.supportsLiveSsr) {
+        const instantOutcome = await adapter.fetchLive(scanQuery);
+        pageResultsByPortal.get(adapter.meta.id)?.set(1, {
+          outcome: instantOutcome,
+          cached: false,
+          stale: false,
+        });
+        continue;
+      }
+
+      const pagesForPortal = adapter.fetchPage ? maxPages : 1;
+      // Check if page 1 is already cached with hasMore=false so we avoid unnecessary page 2..N fetches.
+      const page1Key = this.buildPageCacheKey(adapter, scanQuery, 1);
+      const cachedPage1 = params.forceRefresh
+        ? undefined
+        : this.cache.getWithSwr<PortalFetchOutcome>(page1Key);
+      const effectivePages =
+        cachedPage1 && cachedPage1.value.hasMore === false ? 1 : pagesForPortal;
+
+      for (let page = 1; page <= effectivePages; page += 1) {
+        liveTasks.push({ adapter, page });
+      }
+    }
+
+    const totalTasks = Math.max(1, liveTasks.length);
+    let completedTasks = 0;
+    let coalesceTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingEmit = false;
+
+    const emitSnapshot = async () => {
+      if (!onProgress || signal?.aborted) return;
+      const snapshot = await this.buildScanResponse(
+        selectedAdapters,
+        pageResultsByPortal,
+        params,
+        scanQuery,
+        expectedDistrict?.name,
+        completedTasks,
+        totalTasks
+      );
+      if (!signal?.aborted) {
+        onProgress(snapshot);
+      }
+    };
+
+    const scheduleEmit = () => {
+      if (!onProgress || signal?.aborted) return;
+      pendingEmit = true;
+      if (coalesceTimer !== null) return;
+      coalesceTimer = setTimeout(() => {
+        coalesceTimer = null;
+        if (pendingEmit && !signal?.aborted) {
+          pendingEmit = false;
+          void emitSnapshot();
+        }
+      }, STREAM_COALESCE_MS);
+    };
+
+    // Execute all live portal-page fetches in parallel with per-page SWR caching and deduplication.
+    await Promise.all(
+      liveTasks.map(async ({ adapter, page }) => {
+        if (signal?.aborted) return;
+        const result = await this.fetchPortalPageWithSwr(
+          adapter,
+          scanQuery,
+          page,
+          params.forceRefresh
+        );
+        if (signal?.aborted) return;
+        pageResultsByPortal.get(adapter.meta.id)?.set(page, result);
+        completedTasks += 1;
+        scheduleEmit();
+      })
+    );
+
+    if (coalesceTimer !== null) {
+      clearTimeout(coalesceTimer);
+      coalesceTimer = null;
+    }
+
+    const finalResponse = await this.buildScanResponse(
+      selectedAdapters,
+      pageResultsByPortal,
+      params,
+      scanQuery,
+      expectedDistrict?.name,
+      totalTasks,
+      totalTasks
+    );
+
+    return ok(finalResponse);
+  }
+
+  private buildPageCacheKey(
+    adapter: IPortalAdapter,
+    query: PortalScanQuery,
+    page: number
+  ): string {
+    if (adapter.buildCacheKey) {
+      return adapter.buildCacheKey(query, page);
+    }
+    return JSON.stringify({
+      id: adapter.meta.id,
+      cityCode: query.cityCode,
+      postCode: query.postCode ?? '',
+      rooms: [...query.rooms].sort((a, b) => a - b),
+      hasParking: query.hasParking,
+      minPrice: query.minPrice ?? '',
+      maxPrice: query.maxPrice ?? '',
+      page,
+    });
+  }
+
+  private async fetchPortalPageWithSwr(
+    adapter: IPortalAdapter,
+    query: PortalScanQuery,
+    page: number,
+    forceRefresh: boolean
+  ): Promise<CachedPageResult> {
+    const cacheKey = this.buildPageCacheKey(adapter, query, page);
+    // Keep shared upstream fetches decoupled from a single client abort so coalesced callers stay resilient.
+    const fetcher = () =>
+      adapter.fetchPage
+        ? adapter.fetchPage(query, page)
+        : adapter.fetchLive(query);
+
+    const swr = await this.cache.getOrFetchSwr<PortalFetchOutcome>(cacheKey, fetcher, {
+      freshTtlSeconds: env.PORTAL_CACHE_TTL_SECONDS,
+      staleTtlSeconds: env.PORTAL_STALE_TTL_SECONDS,
+      forceRefresh,
+      shouldCache: (val) => {
+        const outcome = val as PortalFetchOutcome;
+        return outcome.status === 'live' || outcome.status === 'csr-only';
+      },
+    });
+
+    return {
+      outcome: swr.value,
+      cached: swr.cached,
+      stale: swr.stale,
+    };
+  }
+
+  private async buildScanResponse(
+    selectedAdapters: readonly IPortalAdapter[],
+    pageResultsByPortal: ReadonlyMap<PortalId, ReadonlyMap<number, CachedPageResult>>,
+    params: PortalScanParams,
+    scanQuery: PortalScanQuery,
+    expectedDistrictName: string | undefined,
+    completedTasks: number,
+    totalTasks: number
+  ): Promise<PortalScanResponseDto> {
+    const portalStatuses: PortalStatusDto[] = [];
+    const allRaw: PortalListingRaw[] = [];
+    let livePortalCacheCount = 0;
+    let livePortalTotalCount = 0;
+
+    for (const adapter of selectedAdapters) {
+      const pageMap = pageResultsByPortal.get(adapter.meta.id);
+      const sortedEntries = pageMap
+        ? [...pageMap.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1])
+        : [];
+
+      if (sortedEntries.length === 0) {
+        portalStatuses.push({
+          id: adapter.meta.id,
+          name: adapter.meta.name,
+          status: adapter.meta.supportsLiveSsr ? 'live' : 'csr-only',
+          fetchedCount: 0,
+          searchUrl: adapter.buildSearchUrl(scanQuery, 1),
+          message: adapter.meta.supportsLiveSsr ? '載入中…' : '點擊直連官網',
+          durationMs: 0,
+          pagesFetched: 0,
+          hasMore: false,
+        });
+        continue;
+      }
+
+      // Deduplicate same-portal listings across pages in case rankings shifted during concurrent fetches.
+      const seenExternalIds = new Set<string>();
+      const portalItems: PortalListingRaw[] = [];
+      let maxDuration = 0;
+      let maxEstimatedTotal: number | undefined;
+      let allCached = true;
+      let anyStale = false;
+      let anyLive = false;
+      let fallbackStatus: PortalFetchState = sortedEntries[0].outcome.status;
+      let lastMessage = sortedEntries[0].outcome.message;
+
+      for (const entry of sortedEntries) {
+        maxDuration = Math.max(maxDuration, entry.outcome.durationMs);
+        if (entry.outcome.estimatedTotal !== undefined) {
+          maxEstimatedTotal = Math.max(maxEstimatedTotal ?? 0, entry.outcome.estimatedTotal);
+        }
+        if (!entry.cached) allCached = false;
+        if (entry.stale) anyStale = true;
+        if (entry.outcome.status === 'live' && entry.outcome.items.length > 0) {
+          anyLive = true;
+        } else if (fallbackStatus === 'csr-only' && entry.outcome.status !== 'csr-only') {
+          fallbackStatus = entry.outcome.status;
+          lastMessage = entry.outcome.message;
+        }
+        for (const item of entry.outcome.items) {
+          if (seenExternalIds.has(item.externalId)) continue;
+          seenExternalIds.add(item.externalId);
+          portalItems.push(item);
+        }
+      }
+
+      const lastPageEntry = sortedEntries[sortedEntries.length - 1];
+      const pagesFetched = adapter.meta.supportsLiveSsr ? sortedEntries.length : 0;
+      const hasMore =
+        adapter.meta.supportsLiveSsr &&
+        params.source !== 'mock' &&
+        pagesFetched < MAX_ALLOWED_PAGES &&
+        Boolean(lastPageEntry.outcome.hasMore);
+
+      if (adapter.meta.supportsLiveSsr && params.source !== 'mock') {
+        livePortalTotalCount += 1;
+        if (allCached) livePortalCacheCount += 1;
+      }
+
+      const resolvedStatus: PortalFetchState = anyLive ? 'live' : fallbackStatus;
+      const summaryMessage = anyLive
+        ? `已即時擷取 ${portalItems.length} 筆${pagesFetched > 1 ? `（${pagesFetched} 頁）` : ''}${allCached ? (anyStale ? '・快取秒開(背景更新中)' : '・快取命中') : ''}`
+        : lastMessage;
+
+      portalStatuses.push({
+        id: adapter.meta.id,
+        name: adapter.meta.name,
+        status: resolvedStatus,
+        fetchedCount: portalItems.length,
+        searchUrl: sortedEntries[0].outcome.searchUrl,
+        message: summaryMessage,
+        durationMs: maxDuration,
+        pagesFetched,
+        hasMore,
+        estimatedTotal: maxEstimatedTotal,
+        cached: adapter.meta.supportsLiveSsr ? allCached : false,
+        stale: adapter.meta.supportsLiveSsr ? anyStale : false,
+      });
+
+      allRaw.push(...portalItems);
+    }
+
     const merged = deduplicatePortalListings(allRaw);
-
     const trackerEvals = await this.tracker.evaluateAndRecordBatch(
       merged.map((m) => ({
         dedupeKey: m.dedupeKey,
@@ -130,6 +427,7 @@ export class MultiPortalScanService {
       }))
     );
 
+    const subarea = findSubareaById(params.sid);
     const keywordLower = (params.keyword ?? '').trim().toLowerCase();
     const filtered: AggregatedPortalListingDto[] = [];
 
@@ -137,11 +435,13 @@ export class MultiPortalScanService {
       if (params.excludeNonResidential && isExcludedNonResidential(item.title, item.categoryLabel)) {
         continue;
       }
-      // When parking is required, strictly exclude explicit non-parking items while keeping confirmed & unconfirmed items.
       if (params.hasParking && item.parkingStatus === 'no') {
         continue;
       }
-      if (expectedDistrict && item.district && item.district !== expectedDistrict.name) {
+      if (expectedDistrictName && item.district && item.district !== expectedDistrictName) {
+        continue;
+      }
+      if (subarea && !matchesSubarea(item, subarea)) {
         continue;
       }
       if (params.rooms.length > 0 && item.rooms !== null) {
@@ -237,12 +537,13 @@ export class MultiPortalScanService {
       });
     }
 
-    // Spread district-level markers in a golden-angle spiral so pins never overlap on the map.
     const spreadItems = applyDistrictMarkerSpread(sortAggregatedListings(filtered, params.sortBy));
-    const liveSuccessCount = portalStatuses.filter((s) => s.status === 'live').length;
+    const liveSuccessCount = portalStatuses.filter((s) => s.status === 'live' && s.fetchedCount > 0).length;
     const mockCount = portalStatuses.filter((s) => s.status === 'mock').length;
+    const hasMorePages = portalStatuses.some((s) => s.hasMore);
+    const cached = livePortalTotalCount > 0 && livePortalCacheCount === livePortalTotalCount;
 
-    return ok({
+    return {
       items: spreadItems,
       total: spreadItems.length,
       newCount: spreadItems.filter((i) => i.isNew).length,
@@ -259,31 +560,36 @@ export class MultiPortalScanService {
             : liveSuccessCount > 0
               ? 'live'
               : params.source,
-    });
+      maxPages: params.maxPages,
+      hasMorePages,
+      completedTasks,
+      totalTasks,
+    };
+  }
+}
+
+function matchesSubarea(
+  item: Pick<
+    MergedRawListing,
+    'title' | 'address' | 'communityName' | 'tags' | 'latitude' | 'longitude' | 'coordinateQuality'
+  >,
+  subarea: SubareaOptionDto
+): boolean {
+  if (
+    item.coordinateQuality === 'exact' &&
+    approxDistanceKm(item.latitude, item.longitude, subarea.lat, subarea.lng) <=
+      (subarea.radiusKm ?? 2.0)
+  ) {
+    return true;
   }
 
-  private async fetchPortal(
-    adapter: IPortalAdapter,
-    query: PortalScanQuery,
-    mode: 'auto' | 'live' | 'mock'
-  ): Promise<PortalFetchOutcome> {
-    const searchUrl = adapter.buildSearchUrl(query);
+  const keywords = subarea.keywords ?? [];
+  if (keywords.length === 0) return true;
 
-    if (mode === 'mock') {
-      const mockItems = getMockPortalListings(adapter.meta.id, query.cityCode, query.postCode);
-      return {
-        id: adapter.meta.id,
-        name: adapter.meta.name,
-        status: 'mock',
-        items: mockItems,
-        searchUrl,
-        message: `離線範例模式（${mockItems.length} 筆）`,
-        durationMs: 5,
-      };
-    }
-
-    return adapter.fetchLive(query);
-  }
+  const haystack = [item.title, item.address, item.communityName, ...item.tags]
+    .join(' ')
+    .toLowerCase();
+  return keywords.some((kw) => haystack.includes(kw.toLowerCase()));
 }
 
 interface MergedRawListing {

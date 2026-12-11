@@ -47,6 +47,42 @@
   z-index: 1000;
 }
 
+.cluster-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  color: #ffffff;
+  background: linear-gradient(135deg, #4338ca, #4f46e5);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 4px 14px rgba(67, 56, 202, 0.4);
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cluster-pill:hover {
+  transform: scale(1.08);
+  box-shadow: 0 6px 18px rgba(67, 56, 202, 0.52);
+}
+
+.cluster-pill.highlighted {
+  transform: scale(1.14);
+  background: linear-gradient(135deg, #be123c, #e11d48);
+  box-shadow: 0 6px 18px rgba(225, 29, 72, 0.45);
+}
+
+.cluster-pill .cluster-price {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.92;
+  padding-left: 4px;
+  border-left: 1px solid rgba(255, 255, 255, 0.35);
+}
+
 .community-pill {
   display: inline-flex;
   align-items: center;

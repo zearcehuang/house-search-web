@@ -263,18 +263,158 @@ describe('MultiPortalScanService & Portal Routes', () => {
 
     const catalogRes = await request(app).get('/api/v1/portals');
     expect(catalogRes.status).toBe(200);
-    expect(catalogRes.body.portals).toHaveLength(6);
+    expect(catalogRes.body.portals).toHaveLength(8);
+    expect(catalogRes.body.portals.some((p: { id: string }) => p.id === 'housefun')).toBe(true);
+    expect(catalogRes.body.portals.some((p: { id: string }) => p.id === 'houseprice')).toBe(true);
 
     const scanRes = await request(app).get(
       '/api/v1/portals/scan?cityCode=F&postCode=242&source=mock'
     );
     expect(scanRes.status).toBe(200);
-    expect(scanRes.body.portalStatuses).toHaveLength(6);
+    expect(scanRes.body.portalStatuses).toHaveLength(8);
     expect(scanRes.body.items.length).toBeGreaterThan(0);
+
+    // SSE progressive stream endpoint emits valid done payload
+    const streamRes = await request(app).get(
+      '/api/v1/portals/scan/stream?cityCode=F&postCode=242&source=mock'
+    );
+    expect(streamRes.status).toBe(200);
+    expect(streamRes.headers['content-type']).toContain('text/event-stream');
+    expect(streamRes.text).toContain('event: done');
 
     const badRes = await request(app).get('/api/v1/portals/scan?portals=unknown_site');
     expect(badRes.status).toBe(400);
     expect(badRes.headers['content-type']).toContain('application/problem+json');
+
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('fetches multiple pages in parallel, deduplicates across pages, and uses per-portal SWR cache', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'portal-multipage-'));
+    const tracker = new PortalTrackerStore(path.join(tmpDir, 'tracker.json'));
+    const fetchedPages: number[] = [];
+
+    const multiPageAdapter: IPortalAdapter = {
+      meta: {
+        id: '591',
+        name: '591 售屋網',
+        shortName: '591',
+        domain: 'sale.591.com.tw',
+        supportsLiveSsr: true,
+        pageSize: 30,
+      },
+      buildSearchUrl: (_q, page = 1) => `https://sale.591.com.tw/?page=${page}`,
+      buildCacheKey: (q, page) => `591:${q.cityCode}:${q.postCode ?? ''}:${page}`,
+      fetchLive: async () => {
+        throw new Error('fetchPage should be preferred');
+      },
+      fetchPage: async (_query: PortalScanQuery, page: number): Promise<PortalFetchOutcome> => {
+        fetchedPages.push(page);
+        return {
+          id: '591',
+          name: '591 售屋網',
+          status: 'live',
+          searchUrl: 'https://sale.591.com.tw/',
+          message: 'ok',
+          durationMs: 10,
+          page,
+          hasMore: page < 5,
+          items: [
+            {
+              portalId: '591',
+              portalName: '591 售屋網',
+              externalId: `591-p${page}`,
+              title: `新莊中正路第${page}頁好宅含車位`,
+              communityName: `幸福社區P${page}`,
+              builderName: null,
+              city: '新北市',
+              district: '新莊區',
+              address: `中正路${page}00號`,
+              totalPrice: 1800 + page * 100,
+              unitPrice: 52,
+              totalPing: 35,
+              rooms: 3,
+              livingRooms: 2,
+              bathrooms: 2,
+              floor: page + 2,
+              totalFloor: 15,
+              houseAge: 8,
+              buildingCategory: 0,
+              categoryLabel: '大樓',
+              hasParking: true,
+              parkingStatus: 'yes',
+              latitude: 25.0438,
+              longitude: 121.4514,
+              coordinateQuality: 'exact',
+              coverImage: '',
+              url: `https://sale.591.com.tw/home/house/detail/2/${page}.html`,
+              updatedText: '1分鐘前',
+              tags: [],
+            },
+          ],
+        };
+      },
+    };
+
+    const service = new MultiPortalScanService([multiPageAdapter], new TtlCache(), tracker);
+
+    const first = await service.scan({
+      portals: ['591'],
+      cityCode: 'F',
+      postCode: '242',
+      rooms: [2, 3],
+      buildingTypes: [],
+      builderTiers: [],
+      builderIds: [],
+      includeSubsidiaries: true,
+      hasParking: true,
+      excludeNonResidential: true,
+      newOnly: false,
+      priceDropOnly: false,
+      multiPortalOnly: false,
+      sortBy: 'price_asc',
+      source: 'auto',
+      maxPages: 3,
+      forceRefresh: false,
+    });
+
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(fetchedPages.sort()).toEqual([1, 2, 3]);
+    expect(first.value.items).toHaveLength(3);
+    expect(first.value.cached).toBe(false);
+    expect(first.value.hasMorePages).toBe(true);
+    expect(first.value.portalStatuses[0].pagesFetched).toBe(3);
+
+    // Second scan with different keyword/sid still hits per-portal page cache (zero extra upstream calls)
+    const second = await service.scan({
+      portals: ['591'],
+      cityCode: 'F',
+      postCode: '242',
+      sid: '11051',
+      rooms: [2, 3],
+      buildingTypes: [],
+      builderTiers: [],
+      builderIds: [],
+      includeSubsidiaries: true,
+      hasParking: true,
+      excludeNonResidential: true,
+      newOnly: false,
+      priceDropOnly: false,
+      multiPortalOnly: false,
+      keyword: '第2頁',
+      sortBy: 'price_asc',
+      source: 'auto',
+      maxPages: 3,
+      forceRefresh: false,
+    });
+
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(fetchedPages).toHaveLength(3);
+    expect(second.value.cached).toBe(true);
+    expect(second.value.items).toHaveLength(1);
+    expect(second.value.items[0].id).toBe('591-p2');
 
     await fs.rm(tmpDir, { recursive: true, force: true });
   });

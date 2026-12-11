@@ -2,7 +2,27 @@ import { z } from 'zod';
 import type { BuilderTier } from '../types/dto.js';
 import type { PortalId } from '../types/portalDto.js';
 
-const PORTAL_ID_ENUM = z.enum(['591', 'rakuya', 'sinyi', 'yungching', 'etwarm', 'hbhousing']);
+export const DEFAULT_PORTAL_IDS: readonly PortalId[] = [
+  '591',
+  'housefun',
+  'houseprice',
+  'hbhousing',
+  'rakuya',
+  'sinyi',
+  'yungching',
+  'etwarm',
+];
+
+const PORTAL_ID_ENUM = z.enum([
+  '591',
+  'housefun',
+  'houseprice',
+  'hbhousing',
+  'rakuya',
+  'sinyi',
+  'yungching',
+  'etwarm',
+]);
 const BUILDER_TIER_ENUM = z.enum(['tier0', 'tier1', 'tier2']);
 
 const csvPortals = z
@@ -10,7 +30,7 @@ const csvPortals = z
   .optional()
   .transform((val, ctx): PortalId[] => {
     if (!val || !val.trim()) {
-      return ['591', 'rakuya', 'sinyi', 'yungching', 'etwarm', 'hbhousing'];
+      return [...DEFAULT_PORTAL_IDS];
     }
     const parsed: PortalId[] = [];
     for (const part of val.split(',').map((s) => s.trim()).filter(Boolean)) {
@@ -79,6 +99,19 @@ const optionalBoolean = z
   .optional()
   .transform((v) => (v === undefined ? undefined : v === 'true'));
 
+const maxPagesSchema = z
+  .string()
+  .optional()
+  .transform((val, ctx): number => {
+    if (val === undefined || val === '') return 3;
+    const n = Number(val);
+    if (!Number.isInteger(n) || n < 1 || n > 8) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'maxPages must be an integer between 1 and 8' });
+      return z.NEVER;
+    }
+    return n;
+  });
+
 export const areasQuerySchema = z.object({
   cityCode: z.string().trim().min(1).max(4),
 });
@@ -97,6 +130,7 @@ export const portalScanQuerySchema = z.object({
   portals: csvPortals,
   cityCode: z.string().trim().min(1).max(4).default('F'),
   postCode: z.string().trim().regex(/^(\d{3})?$/).optional(),
+  sid: z.string().trim().max(20).optional(),
   rooms: csvIntArray,
   buildingTypes: csvIntArray,
   builderTiers: csvBuilderTiers,
@@ -115,6 +149,7 @@ export const portalScanQuerySchema = z.object({
   keyword: z.string().trim().max(80).optional(),
   sortBy: z.enum(['newest', 'price_asc', 'price_desc', 'unit_price_asc', 'portal_count']).default('newest'),
   source: z.enum(['auto', 'live', 'mock']).default('auto'),
+  maxPages: maxPagesSchema,
   forceRefresh: optionalBoolean.transform((v) => v ?? false),
 });
 

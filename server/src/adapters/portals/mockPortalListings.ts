@@ -12,11 +12,13 @@ interface SeedPortalListing extends Omit<PortalListingRaw, 'coordinateQuality' |
 
 const PORTAL_NAMES: Readonly<Record<PortalId, string>> = {
   '591': '591 售屋網',
+  housefun: '好房網',
+  houseprice: '5168 比價王',
+  hbhousing: '住商不動產',
   rakuya: '樂屋網',
   sinyi: '信義房屋',
   yungching: '永慶房仲網',
   etwarm: '東森房屋',
-  hbhousing: '住商不動產',
 };
 
 // Curated 6-portal showcase dataset (Xinzhuang & Taichung) with intentional cross-platform duplicates.
@@ -428,6 +430,69 @@ const SEED_PORTAL_LISTINGS: readonly SeedPortalListing[] = [
     updatedText: '3小時前',
     tags: ['近新莊捷運站', '低總價'],
   },
+  // Housefun & Houseprice curated Xinzhuang listings (with cross-platform overlap)
+  {
+    cityCode: 'F',
+    postCode: '242',
+    portalId: 'housefun',
+    portalName: '好房網',
+    externalId: 'mock-hf-f1',
+    title: '新莊副都心宏匯旁採光三房平車｜高樓層視野佳',
+    url: 'https://buy.housefun.com.tw/region/%E6%96%B0%E5%8C%97%E5%B8%82-%E6%96%B0%E8%8E%8A%E5%8D%80_c/',
+    communityName: '遠雄中央公園',
+    builderName: '遠雄建設事業股份有限公司',
+    city: '新北市',
+    district: '新莊區',
+    address: '新北市新莊區中央路208號15樓',
+    totalPrice: 2880,
+    unitPrice: 63.3,
+    totalPing: 45.5,
+    rooms: 3,
+    livingRooms: 2,
+    bathrooms: 2,
+    floor: 15,
+    totalFloor: 24,
+    houseAge: 8.4,
+    buildingCategory: 0,
+    categoryLabel: '電梯大樓',
+    hasParking: true,
+    latitude: 25.0565,
+    longitude: 121.4492,
+    coverImage: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=800&q=80',
+    updatedText: '20分鐘前刷新',
+    tags: ['永慶不動產', '近副都心站'],
+  },
+  {
+    cityCode: 'F',
+    postCode: '242',
+    portalId: 'houseprice',
+    portalName: '5168 比價王',
+    externalId: 'mock-hp-f1',
+    title: '遠雄中央公園景觀三房含平車｜屋況優免整理',
+    url: 'https://buy.houseprice.tw/list/%E6%96%B0%E5%8C%97%E5%B8%82_city/%E6%96%B0%E8%8E%8A%E5%8D%80_zip/',
+    communityName: '遠雄中央公園',
+    builderName: '遠雄建設事業股份有限公司',
+    city: '新北市',
+    district: '新莊區',
+    address: '新北市新莊區中央路208號15F',
+    totalPrice: 2850,
+    unitPrice: 62.6,
+    totalPing: 45.5,
+    rooms: 3,
+    livingRooms: 2,
+    bathrooms: 2,
+    floor: 15,
+    totalFloor: 24,
+    houseAge: 8.4,
+    buildingCategory: 0,
+    categoryLabel: '大樓',
+    hasParking: true,
+    latitude: 25.0565,
+    longitude: 121.4492,
+    coverImage: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=800&q=80',
+    updatedText: '5168 即時公開',
+    tags: ['遠雄中央公園', '含車位'],
+  },
 ];
 
 function buildDynamicMockListings(
@@ -445,9 +510,15 @@ function buildDynamicMockListings(
   const portalName = PORTAL_NAMES[portalId];
   const results: PortalListingRaw[] = [];
 
-  // Listing 1: Cross-platform 3-room Tier 1 builder showcase (appears on 591 + 信義 + 永慶)
-  if (portalId === '591' || portalId === 'sinyi' || portalId === 'yungching') {
-    const priceOffset = portalId === 'sinyi' ? -30 : portalId === 'yungching' ? -10 : 0;
+  // Listing 1: Cross-platform 3-room Tier 1 builder showcase (appears on 591 + 好房網 + 信義 + 永慶)
+  if (
+    portalId === '591' ||
+    portalId === 'housefun' ||
+    portalId === 'sinyi' ||
+    portalId === 'yungching'
+  ) {
+    const priceOffset =
+      portalId === 'sinyi' ? -30 : portalId === 'housefun' ? -15 : portalId === 'yungching' ? -10 : 0;
     const totalPrice = Math.round(unitBase * 42) + priceOffset;
     results.push({
       portalId,
@@ -482,9 +553,15 @@ function buildDynamicMockListings(
     });
   }
 
-  // Listing 2: Cross-platform 2-room with parking (appears on 樂屋網 + 住商 + 東森)
-  if (portalId === 'rakuya' || portalId === 'hbhousing' || portalId === 'etwarm') {
-    const priceOffset = portalId === 'hbhousing' ? -20 : portalId === 'etwarm' ? 15 : 0;
+  // Listing 2: Cross-platform 2-room with parking (appears on 5168 + 住商 + 樂屋網 + 東森)
+  if (
+    portalId === 'houseprice' ||
+    portalId === 'rakuya' ||
+    portalId === 'hbhousing' ||
+    portalId === 'etwarm'
+  ) {
+    const priceOffset =
+      portalId === 'hbhousing' ? -20 : portalId === 'houseprice' ? -10 : portalId === 'etwarm' ? 15 : 0;
     const totalPrice = Math.round(unitBase * 31) + priceOffset;
     results.push({
       portalId,

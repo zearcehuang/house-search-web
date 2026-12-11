@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveLocationByCoordinates } from './api/housingApi';
-import { scanPortals, toStandardListing } from './api/portalApi';
+import { toStandardListing } from './api/portalApi';
 import { CompareModal } from './components/CompareModal';
 import { FavoritePresetsBar } from './components/FavoritePresetsBar';
 import { FavoritesDrawer } from './components/FavoritesDrawer';
@@ -18,67 +18,21 @@ import {
   usePortalsCatalogQuery,
   useSubareasQuery,
 } from './hooks/useHousingQueries';
+import { usePortalStreamScan } from './hooks/usePortalStreamScan';
 import { DEFAULT_FILTERS, useSearchFilters } from './hooks/useSearchFilters';
 import type {
   FavoritePreset,
   Listing,
+  MapBounds,
   MapCenterView,
   MapFlyTarget,
   MapLayerMode,
   SearchFilters,
 } from './types/housing';
-import type { AggregatedPortalListing, PortalScanResponse } from './types/portal';
 import { CITY_MAP_CENTERS } from './utils/formatters';
+import { filterAndSortPortalItems } from './utils/listingFilter';
 
-const FILTER_RESCAN_DEBOUNCE_MS = 400;
-const MAP_PAN_RESOLVE_DEBOUNCE_MS = 700;
-
-function buildServerScanSignature(f: SearchFilters): string {
-  return JSON.stringify({
-    cityCode: f.cityCode,
-    postCode: f.postCode,
-    rooms: f.rooms,
-    buildingTypes: f.buildingTypes,
-    builderTiers: f.builderTiers,
-    builderIds: f.builderIds,
-    includeSubsidiaries: f.includeSubsidiaries,
-    minPrice: f.minPrice,
-    maxPrice: f.maxPrice,
-    minPing: f.minPing,
-    maxPing: f.maxPing,
-    maxAge: f.maxAge,
-    hasParking: f.hasParking,
-    keyword: f.keyword.trim(),
-    portals: [...f.portals].sort(),
-    excludeNonResidential: f.excludeNonResidential,
-    source: f.source,
-  });
-}
-
-function sortPortalItems(
-  items: readonly AggregatedPortalListing[],
-  sortBy: SearchFilters['sortBy']
-): AggregatedPortalListing[] {
-  const list = [...items];
-  switch (sortBy) {
-    case 'price_asc':
-      return list.sort((a, b) => a.minPrice - b.minPrice);
-    case 'price_desc':
-      return list.sort((a, b) => b.minPrice - a.minPrice);
-    case 'unit_price_asc':
-      return list.sort((a, b) => (a.unitPrice ?? 9999) - (b.unitPrice ?? 9999));
-    case 'portal_count':
-      return list.sort((a, b) => b.portalCount - a.portalCount || a.minPrice - b.minPrice);
-    case 'newest':
-    default:
-      return list.sort(
-        (a, b) =>
-          Number(b.isNew) - Number(a.isNew) ||
-          Number(b.isPriceDropped) - Number(a.isPriceDropped) ||
-          b.portalCount - a.portalCount
-      );
-  }
-}
+const MAP_PAN_RESOLVE_DEBOUNCE_MS = 650;
 
 export function App() {
   const { filters, updateFilters, replaceFilters } = useSearchFilters();
@@ -105,20 +59,20 @@ export function App() {
   });
 
   const [autoSyncMap, setAutoSyncMap] = useState(true);
+  const [mapBoundsOnly, setMapBoundsOnly] = useState(false);
+  const [mapBounds, setMapBounds] = useState<MapBounds | null>(null);
   const [mapLayerMode, setMapLayerMode] = useState<MapLayerMode>('listings');
   const [mobileView, setMobileView] = useState<'list' | 'map'>('list');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [scrollToId, setScrollToId] = useState<string | null>(null);
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
 
-  const [scanResponse, setScanResponse] = useState<PortalScanResponse | null>(null);
-  const [isScanning, setIsScanning] = useState(false);
-  const [scanError, setScanError] = useState<string | null>(null);
-  const scanSeqRef = useRef(0);
   const mapResolveTimerRef = useRef<number | null>(null);
   const mapResolveSeqRef = useRef(0);
-  const hasMountedRef = useRef(false);
+  const latestFiltersRef = useRef(filters);
+  latestFiltersRef.current = filters;
 
   const buildersQuery = useBuildersQuery();
   const citiesQuery = useCitiesQuery();
@@ -126,53 +80,24 @@ export function App() {
   const subareasQuery = useSubareasQuery(filters.postCode);
   const portalsQuery = usePortalsCatalogQuery();
 
+  const {
+    scanResponse,
+    isScanning,
+    isLoadingMore,
+    scanError,
+    maxPages,
+    maxAllowedPages,
+    canLoadMore,
+    progressPercent,
+    triggerScan,
+    loadMorePages,
+  } = usePortalStreamScan(filters);
+
   const flyMapTo = useCallback((center: readonly [number, number], zoom: number) => {
     currentViewRef.current = { center, zoom };
     setFlyTarget((prev) => ({ center, zoom, nonce: prev.nonce + 1 }));
   }, []);
 
-  const runScan = useCallback(async (targetFilters: SearchFilters, forceRefresh = false) => {
-    const seq = ++scanSeqRef.current;
-    setIsScanning(true);
-    setScanError(null);
-    const requestFilters: SearchFilters = {
-      ...targetFilters,
-      newOnly: false,
-      priceDropOnly: false,
-      multiPortalOnly: false,
-    };
-    try {
-      const data = await scanPortals(requestFilters, forceRefresh);
-      if (seq !== scanSeqRef.current) return;
-      setScanResponse(data);
-    } catch (err) {
-      if (seq !== scanSeqRef.current) return;
-      setScanError(err instanceof Error ? err.message : '無法完成六大平台掃描');
-    } finally {
-      if (seq === scanSeqRef.current) {
-        setIsScanning(false);
-      }
-    }
-  }, []);
-
-  // Auto-scan on initial load immediately, and debounce 400ms on subsequent filter changes.
-  const serverSignature = useMemo(() => buildServerScanSignature(filters), [filters]);
-  const latestFiltersRef = useRef(filters);
-  latestFiltersRef.current = filters;
-
-  useEffect(() => {
-    if (!hasMountedRef.current) {
-      hasMountedRef.current = true;
-      void runScan(latestFiltersRef.current, false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void runScan(latestFiltersRef.current, false);
-    }, FILTER_RESCAN_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [serverSignature, runScan]);
-
-  // Clean up pending map resolve timer on unmount.
   useEffect(() => {
     return () => {
       if (mapResolveTimerRef.current !== null) {
@@ -184,13 +109,13 @@ export function App() {
   const resolveAndSyncLocation = useCallback(
     async (view: MapCenterView) => {
       currentViewRef.current = { center: [view.lat, view.lng], zoom: view.zoom };
+      if (view.bounds) setMapBounds(view.bounds);
       const reqSeq = ++mapResolveSeqRef.current;
       try {
         const resolved = await resolveLocationByCoordinates(view.lat, view.lng, view.zoom);
         if (reqSeq !== mapResolveSeqRef.current) return;
         const curr = latestFiltersRef.current;
         if (resolved.cityCode !== curr.cityCode || resolved.postCode !== curr.postCode) {
-          // Update location filters without forcing the map to fly away from the user's panned view.
           updateFilters({
             cityCode: resolved.cityCode,
             postCode: resolved.postCode,
@@ -206,6 +131,7 @@ export function App() {
 
   const handleMapViewportChange = useCallback(
     (view: MapCenterView) => {
+      if (view.bounds) setMapBounds(view.bounds);
       if (mapResolveTimerRef.current !== null) {
         window.clearTimeout(mapResolveTimerRef.current);
       }
@@ -215,6 +141,11 @@ export function App() {
     },
     [resolveAndSyncLocation]
   );
+
+  const activeSubarea = useMemo(() => {
+    if (!filters.sid) return undefined;
+    return subareasQuery.data?.items.find((s) => String(s.id) === filters.sid);
+  }, [filters.sid, subareasQuery.data]);
 
   const activeRegionLabel = useMemo(() => {
     let cityName = '';
@@ -231,27 +162,32 @@ export function App() {
     return `${cityName || '台灣'} ${areaName}`.trim();
   }, [citiesQuery.data, areasQuery.data, filters.cityCode, filters.postCode]);
 
-  // Client-side quick toggles (newOnly, priceDropOnly, multiPortalOnly) & sorting.
-  const displayedPortalItems = useMemo(() => {
-    const raw = scanResponse?.items ?? [];
-    const filtered = raw.filter((item) => {
-      if (filters.newOnly && !item.isNew) return false;
-      if (filters.priceDropOnly && !item.isPriceDropped) return false;
-      if (filters.multiPortalOnly && item.portalCount < 2) return false;
-      return true;
-    });
-    return sortPortalItems(filtered, filters.sortBy);
-  }, [
-    scanResponse,
-    filters.newOnly,
-    filters.priceDropOnly,
-    filters.multiPortalOnly,
-    filters.sortBy,
-  ]);
+  // Instant 0ms client-side filtering & sorting (keyword, builders, ping, age, subarea, map bounds).
+  const filteredResult = useMemo(
+    () =>
+      filterAndSortPortalItems(scanResponse?.items ?? [], filters, {
+        activeSubarea,
+        mapBoundsOnly,
+        mapBounds,
+      }),
+    [scanResponse?.items, filters, activeSubarea, mapBoundsOnly, mapBounds]
+  );
+
+  // Map shows all items matching filters (ignoring mapBoundsOnly so markers remain visible when panning).
+  const mapSourceResult = useMemo(
+    () =>
+      mapBoundsOnly
+        ? filterAndSortPortalItems(scanResponse?.items ?? [], filters, {
+            activeSubarea,
+            mapBoundsOnly: false,
+          })
+        : filteredResult,
+    [mapBoundsOnly, scanResponse?.items, filters, activeSubarea, filteredResult]
+  );
 
   const mapListings = useMemo(
-    () => displayedPortalItems.map((item) => toStandardListing(item)),
-    [displayedPortalItems]
+    () => mapSourceResult.items.map((item) => toStandardListing(item)),
+    [mapSourceResult.items]
   );
 
   const handleUpdateFilters = (patch: Partial<SearchFilters>) => {
@@ -275,10 +211,21 @@ export function App() {
     updateFilters(patch);
   };
 
-  const handleTriggerScan = (forceRefresh = false, overridePatch?: Partial<SearchFilters>) => {
-    const merged: SearchFilters = overridePatch ? { ...filters, ...overridePatch } : filters;
-    void runScan(merged, forceRefresh);
-  };
+  const handleFocusListingInList = useCallback((id: string) => {
+    setHighlightedId(id);
+    setScrollToId(id);
+  }, []);
+
+  const handleSelectListingFromList = useCallback(
+    (listing: Listing) => {
+      setSelectedListing(listing);
+      setHighlightedId(listing.id);
+      if (listing.coordinateQuality === 'exact' && listing.latitude > 20) {
+        flyMapTo([listing.latitude, listing.longitude], Math.max(currentViewRef.current.zoom, 15));
+      }
+    },
+    [flyMapTo]
+  );
 
   const handleApplyPreset = (preset: FavoritePreset) => {
     flyMapTo(preset.mapCenter, preset.mapZoom);
@@ -294,6 +241,7 @@ export function App() {
   };
 
   const handleResetFilters = () => {
+    setMapBoundsOnly(false);
     flyMapTo(CITY_MAP_CENTERS.F.center, CITY_MAP_CENTERS.F.zoom);
     replaceFilters({ ...DEFAULT_FILTERS, source: filters.source });
   };
@@ -304,6 +252,7 @@ export function App() {
         dataSourceMode={filters.source}
         resolvedSource={scanResponse?.dataSource}
         cached={scanResponse?.cached}
+        isScanning={isScanning}
         mobileView={mobileView}
         favoriteCount={favorites.length}
         compareCount={compareItems.length}
@@ -333,11 +282,10 @@ export function App() {
         builderGroupsCatalog={buildersQuery.data?.groups ?? []}
         isScanning={isScanning}
         onUpdateFilters={handleUpdateFilters}
-        onTriggerScan={handleTriggerScan}
+        onTriggerScan={triggerScan}
         onResetFilters={handleResetFilters}
       />
 
-      {/* Unified Split Workspace: Left 6-Portal Deduplicated List / Right Free NLSC Map */}
       <main className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-1 lg:grid-cols-12">
         <div
           className={`min-h-0 border-r border-slate-200 lg:col-span-6 xl:col-span-6 ${
@@ -347,18 +295,31 @@ export function App() {
           <PortalResultsPanel
             filters={filters}
             activeRegionLabel={activeRegionLabel}
+            activeSubarea={activeSubarea}
+            mapBoundsOnly={mapBoundsOnly}
             portalsCatalog={portalsQuery.data ?? []}
             scanResponse={scanResponse}
-            displayedItems={displayedPortalItems}
+            displayedItems={filteredResult.items}
+            newCount={filteredResult.newCount}
+            priceDropCount={filteredResult.priceDropCount}
+            multiPortalCount={filteredResult.multiPortalCount}
             isScanning={isScanning}
+            isLoadingMore={isLoadingMore}
+            progressPercent={progressPercent}
+            maxPages={maxPages}
+            maxAllowedPages={maxAllowedPages}
+            canLoadMore={canLoadMore}
             errorMessage={scanError}
             highlightedId={highlightedId}
+            scrollToId={scrollToId}
             isFavorite={isFavorite}
             isComparing={isComparing}
             onUpdateFilters={handleUpdateFilters}
+            onDisableMapBoundsOnly={() => setMapBoundsOnly(false)}
             onExpandToFullCity={() => handleUpdateFilters({ postCode: '', sid: '' })}
+            onLoadMorePages={loadMorePages}
             onHoverListing={setHighlightedId}
-            onSelectListing={setSelectedListing}
+            onSelectListing={handleSelectListingFromList}
             onToggleFavorite={toggleFavorite}
             onToggleCompare={toggleCompare}
           />
@@ -375,11 +336,16 @@ export function App() {
             layerMode={mapLayerMode}
             highlightedId={highlightedId}
             autoSyncMap={autoSyncMap}
+            mapBoundsOnly={mapBoundsOnly}
             activeRegionLabel={activeRegionLabel}
             onToggleAutoSync={() => setAutoSyncMap((prev) => !prev)}
+            onToggleMapBoundsOnly={() => setMapBoundsOnly((prev) => !prev)}
             onLayerModeChange={setMapLayerMode}
             onMapViewportChange={handleMapViewportChange}
+            onMapBoundsUpdate={setMapBounds}
             onManualScanViewport={(view) => void resolveAndSyncLocation(view)}
+            onHoverListing={setHighlightedId}
+            onFocusListingInList={handleFocusListingInList}
             onSelectListing={setSelectedListing}
           />
         </div>

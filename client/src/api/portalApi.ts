@@ -3,11 +3,16 @@ import type { AggregatedPortalListing, PortalMeta, PortalScanResponse } from '..
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 
-async function portalGet<T>(path: string, params?: URLSearchParams): Promise<T> {
+async function portalGet<T>(
+  path: string,
+  params?: URLSearchParams,
+  signal?: AbortSignal
+): Promise<T> {
   const query = params && params.toString() ? `?${params.toString()}` : '';
   const response = await fetch(`${API_BASE}${path}${query}`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
+    signal,
   });
 
   if (!response.ok) {
@@ -29,41 +34,150 @@ export async function fetchPortalsCatalog(): Promise<readonly PortalMeta[]> {
   return res.portals;
 }
 
-export function scanPortals(
+/**
+ * Builds query params for upstream-relevant scan criteria.
+ * Client-only filters (keyword, buildingTypes, builders, ping, age, subarea, quick toggles)
+ * run locally in 0ms on the returned superset.
+ */
+export function buildUpstreamScanParams(
   filters: SearchFilters,
+  maxPages = 3,
   forceRefresh = false
-): Promise<PortalScanResponse> {
+): URLSearchParams {
   const params = new URLSearchParams();
   if (filters.portals.length > 0) params.set('portals', filters.portals.join(','));
   params.set('cityCode', filters.cityCode);
   if (filters.postCode) params.set('postCode', filters.postCode);
   if (filters.rooms.length > 0) params.set('rooms', filters.rooms.join(','));
-  if (filters.buildingTypes.length > 0) params.set('buildingTypes', filters.buildingTypes.join(','));
-  if (filters.builderTiers.length > 0) params.set('builderTiers', filters.builderTiers.join(','));
-  if (filters.builderIds.length > 0) params.set('builderIds', filters.builderIds.join(','));
-  params.set('includeSubsidiaries', String(filters.includeSubsidiaries));
   params.set('hasParking', String(filters.hasParking));
   params.set('excludeNonResidential', String(filters.excludeNonResidential));
-  params.set('newOnly', String(filters.newOnly));
-  params.set('priceDropOnly', String(filters.priceDropOnly));
-  params.set('multiPortalOnly', String(filters.multiPortalOnly));
   if (filters.minPrice !== undefined) params.set('minPrice', String(filters.minPrice));
   if (filters.maxPrice !== undefined) params.set('maxPrice', String(filters.maxPrice));
-  if (filters.minPing !== undefined) params.set('minPing', String(filters.minPing));
-  if (filters.maxPing !== undefined) params.set('maxPing', String(filters.maxPing));
-  if (filters.maxAge !== undefined) params.set('maxAge', String(filters.maxAge));
-  if (filters.keyword.trim()) params.set('keyword', filters.keyword.trim());
-  params.set('sortBy', filters.sortBy);
+  params.set('sortBy', 'newest');
   params.set('source', filters.source);
+  params.set('maxPages', String(maxPages));
   if (forceRefresh) params.set('forceRefresh', 'true');
+  return params;
+}
 
-  return portalGet<PortalScanResponse>('/portals/scan', params);
+export function scanPortals(
+  filters: SearchFilters,
+  forceRefresh = false,
+  maxPages = 3,
+  signal?: AbortSignal
+): Promise<PortalScanResponse> {
+  const params = buildUpstreamScanParams(filters, maxPages, forceRefresh);
+  return portalGet<PortalScanResponse>('/portals/scan', params, signal);
+}
+
+export interface StreamScanCallbacks {
+  readonly onUpdate: (snapshot: PortalScanResponse) => void;
+}
+
+/**
+ * Streams progressive multi-portal scan updates via SSE over fetch(), allowing clean
+ * AbortSignal cancellation and RFC 7807 ProblemDetails error reporting.
+ */
+export async function streamScanPortals(
+  filters: SearchFilters,
+  options: {
+    readonly maxPages?: number;
+    readonly forceRefresh?: boolean;
+    readonly signal?: AbortSignal;
+    readonly onUpdate: (snapshot: PortalScanResponse) => void;
+  }
+): Promise<PortalScanResponse> {
+  const maxPages = options.maxPages ?? 3;
+  const params = buildUpstreamScanParams(filters, maxPages, options.forceRefresh ?? false);
+  const url = `${API_BASE}/portals/scan/stream?${params.toString()}`;
+
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'text/event-stream' },
+    signal: options.signal,
+  });
+
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const problem = (await response.json()) as { detail?: string; title?: string };
+      detail = problem.detail || problem.title || detail;
+    } catch {
+      // Ignore non-JSON error body
+    }
+    throw new Error(detail);
+  }
+
+  if (!response.body) {
+    const fallback = await scanPortals(filters, options.forceRefresh, maxPages, options.signal);
+    options.onUpdate(fallback);
+    return fallback;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let lastSnapshot: PortalScanResponse | null = null;
+
+  const processBlock = (rawBlock: string) => {
+    const lines = rawBlock.split(/\r?\n/);
+    let eventName = 'message';
+    const dataLines: string[] = [];
+
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+
+    if (dataLines.length === 0) return;
+    const payloadStr = dataLines.join('\n');
+
+    if (eventName === 'scan_error') {
+      const parsed = JSON.parse(payloadStr) as { detail?: string };
+      throw new Error(parsed.detail || '多平台串流掃描失敗');
+    }
+
+    if (eventName === 'update' || eventName === 'done') {
+      const snapshot = JSON.parse(payloadStr) as PortalScanResponse;
+      lastSnapshot = snapshot;
+      options.onUpdate(snapshot);
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let sepIdx: number;
+    while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
+      const block = buffer.slice(0, sepIdx);
+      buffer = buffer.slice(sepIdx + 2);
+      if (block.trim()) {
+        processBlock(block);
+      }
+    }
+  }
+
+  if (buffer.trim()) {
+    processBlock(buffer);
+  }
+
+  if (!lastSnapshot) {
+    throw new Error('掃描未回傳任何資料');
+  }
+  return lastSnapshot;
 }
 
 /**
  * Builds a Google Maps search URL for a listing's street address or community.
  */
-export function buildGoogleMapsSearchUrl(listing: Pick<Listing, 'city' | 'district' | 'road' | 'communityName'>): string {
+export function buildGoogleMapsSearchUrl(
+  listing: Pick<Listing, 'city' | 'district' | 'road' | 'communityName'>
+): string {
   const query = [listing.city, listing.district, listing.road || listing.communityName]
     .filter(Boolean)
     .join(' ');

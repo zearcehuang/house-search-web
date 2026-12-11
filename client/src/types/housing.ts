@@ -67,6 +67,8 @@ export interface SubareaOption {
   readonly name: string;
   readonly lat: number;
   readonly lng: number;
+  readonly radiusKm?: number;
+  readonly keywords?: readonly string[];
 }
 
 export interface ResolvedLocation {
@@ -183,10 +185,18 @@ export interface FavoritePreset {
   readonly mapZoom: number;
 }
 
+export interface MapBounds {
+  readonly south: number;
+  readonly west: number;
+  readonly north: number;
+  readonly east: number;
+}
+
 export interface MapCenterView {
   readonly lat: number;
   readonly lng: number;
   readonly zoom: number;
+  readonly bounds?: MapBounds;
 }
 
 export interface MapFlyTarget {

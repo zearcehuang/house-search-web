@@ -27,6 +27,11 @@ function asyncRoute(fn: AsyncHandler): AsyncHandler {
   };
 }
 
+function writeSseEvent(res: Response, event: string, data: unknown): void {
+  if (res.writableEnded) return;
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
 export function createHousingRouter(multiPortalService: MultiPortalScanService): Router {
   const router = Router();
 
@@ -86,12 +91,68 @@ export function createHousingRouter(multiPortalService: MultiPortalScanService):
     '/portals/scan',
     asyncRoute(async (req, res) => {
       const parsed = portalScanQuerySchema.parse(req.query);
-      const result = await multiPortalService.scan(parsed);
+      const abortController = new AbortController();
+      req.on('close', () => {
+        if (!res.writableEnded) {
+          abortController.abort();
+        }
+      });
+
+      const result = await multiPortalService.scan(parsed, abortController.signal);
+      if (abortController.signal.aborted || res.writableEnded) return;
       if (!result.ok) {
         sendAppError(res, result.error, req.originalUrl);
         return;
       }
       res.json(result.value);
+    })
+  );
+
+  // Progressive SSE streaming scan: pushes partial results as each live portal page finishes.
+  router.get(
+    '/portals/scan/stream',
+    asyncRoute(async (req, res) => {
+      const parsed = portalScanQuerySchema.parse(req.query);
+
+      res.status(200);
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders();
+
+      const abortController = new AbortController();
+      req.on('close', () => {
+        abortController.abort();
+      });
+
+      try {
+        const result = await multiPortalService.scanStream(
+          parsed,
+          (snapshot) => {
+            writeSseEvent(res, 'update', snapshot);
+          },
+          abortController.signal
+        );
+
+        if (abortController.signal.aborted || res.writableEnded) return;
+
+        if (!result.ok) {
+          writeSseEvent(res, 'scan_error', { detail: result.error.message });
+        } else {
+          writeSseEvent(res, 'done', result.value);
+        }
+      } catch (error) {
+        if (!abortController.signal.aborted && !res.writableEnded) {
+          writeSseEvent(res, 'scan_error', {
+            detail: error instanceof Error ? error.message : '掃描過程發生異常',
+          });
+        }
+      } finally {
+        if (!res.writableEnded) {
+          res.end();
+        }
+      }
     })
   );
 

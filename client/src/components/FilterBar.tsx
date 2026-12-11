@@ -1,8 +1,4 @@
-import { zodResolver } from '@hookform/resolvers/zod';
-import { Car, Radar, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { z } from 'zod';
+import { Car, RefreshCw, RotateCcw, Search, X } from 'lucide-react';
 import type {
   AreaOption,
   BuilderGroup,
@@ -12,17 +8,7 @@ import type {
   SubareaOption,
 } from '../types/housing';
 import { BuilderFilterPopover } from './BuilderFilterPopover';
-
-const numericFilterSchema = z.object({
-  keyword: z.string().max(80),
-  minPrice: z.string(),
-  maxPrice: z.string(),
-  minPing: z.string(),
-  maxPing: z.string(),
-  maxAge: z.string(),
-});
-
-type NumericFilterForm = z.infer<typeof numericFilterSchema>;
+import { QuickRangePopover, type RangePreset } from './QuickRangePopover';
 
 interface FilterBarProps {
   readonly filters: SearchFilters;
@@ -50,12 +36,30 @@ const BUILDING_TYPE_OPTIONS = [
   { value: 3, label: '透天' },
 ] as const;
 
-function parseOptionalPositive(val: string): number | undefined {
-  const trimmed = val.trim();
-  if (!trimmed) return undefined;
-  const num = Number(trimmed);
-  return Number.isFinite(num) && num >= 0 ? num : undefined;
-}
+const PRICE_PRESETS: readonly RangePreset[] = [
+  { label: '不限', min: undefined, max: undefined },
+  { label: '1000萬以下', min: undefined, max: 1000 },
+  { label: '1000~1500萬', min: 1000, max: 1500 },
+  { label: '1500~2500萬', min: 1500, max: 2500 },
+  { label: '2500~4000萬', min: 2500, max: 4000 },
+  { label: '4000萬以上', min: 4000, max: undefined },
+];
+
+const PING_PRESETS: readonly RangePreset[] = [
+  { label: '不限', min: undefined, max: undefined },
+  { label: '20坪以下', min: undefined, max: 20 },
+  { label: '20~35坪', min: 20, max: 35 },
+  { label: '35~50坪', min: 35, max: 50 },
+  { label: '50坪以上', min: 50, max: undefined },
+];
+
+const AGE_PRESETS: readonly RangePreset[] = [
+  { label: '不限', max: undefined },
+  { label: '5年內', max: 5 },
+  { label: '10年內', max: 10 },
+  { label: '20年內', max: 20 },
+  { label: '30年內', max: 30 },
+];
 
 export function FilterBar({
   filters,
@@ -69,51 +73,7 @@ export function FilterBar({
   onTriggerScan,
   onResetFilters,
 }: FilterBarProps) {
-  const [showAdvanced, setShowAdvanced] = useState(false);
-
-  const { register, handleSubmit, reset } = useForm<NumericFilterForm>({
-    resolver: zodResolver(numericFilterSchema),
-    defaultValues: {
-      keyword: filters.keyword,
-      minPrice: filters.minPrice !== undefined ? String(filters.minPrice) : '',
-      maxPrice: filters.maxPrice !== undefined ? String(filters.maxPrice) : '',
-      minPing: filters.minPing !== undefined ? String(filters.minPing) : '',
-      maxPing: filters.maxPing !== undefined ? String(filters.maxPing) : '',
-      maxAge: filters.maxAge !== undefined ? String(filters.maxAge) : '',
-    },
-  });
-
-  useEffect(() => {
-    reset({
-      keyword: filters.keyword,
-      minPrice: filters.minPrice !== undefined ? String(filters.minPrice) : '',
-      maxPrice: filters.maxPrice !== undefined ? String(filters.maxPrice) : '',
-      minPing: filters.minPing !== undefined ? String(filters.minPing) : '',
-      maxPing: filters.maxPing !== undefined ? String(filters.maxPing) : '',
-      maxAge: filters.maxAge !== undefined ? String(filters.maxAge) : '',
-    });
-  }, [
-    filters.keyword,
-    filters.minPrice,
-    filters.maxPrice,
-    filters.minPing,
-    filters.maxPing,
-    filters.maxAge,
-    reset,
-  ]);
-
-  const onSubmitAdvanced = handleSubmit((data) => {
-    const patch: Partial<SearchFilters> = {
-      keyword: data.keyword.trim(),
-      minPrice: parseOptionalPositive(data.minPrice),
-      maxPrice: parseOptionalPositive(data.maxPrice),
-      minPing: parseOptionalPositive(data.minPing),
-      maxPing: parseOptionalPositive(data.maxPing),
-      maxAge: parseOptionalPositive(data.maxAge),
-    };
-    onUpdateFilters(patch);
-    onTriggerScan(false, patch);
-  });
+  const showSubareaSelect = Boolean(filters.postCode && subareas.length > 0);
 
   const toggleRoom = (room: number) => {
     const exists = filters.rooms.includes(room);
@@ -133,14 +93,14 @@ export function FilterBar({
 
   return (
     <section className="border-b border-slate-200 bg-white shadow-2xs">
-      <div className="mx-auto flex max-w-[1600px] flex-col gap-2 px-4 py-2.5">
-        {/* Row 1: 3-level location cascade + rooms + keyword + primary 6-portal scan CTA */}
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="mx-auto flex max-w-[1600px] flex-col gap-1.5 px-3.5 py-2">
+        {/* Row 1: Location cascade (auto-hides subarea when none) + rooms + instant keyword + refresh */}
+        <div className="flex flex-wrap items-center gap-1.5">
           <select
             aria-label="選擇縣市"
             value={filters.cityCode}
             onChange={(e) => onUpdateFilters({ cityCode: e.target.value, postCode: '', sid: '' })}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
           >
             {cityGroups.map((group) => (
               <optgroup key={group.part} label={group.part}>
@@ -157,7 +117,7 @@ export function FilterBar({
             aria-label="選擇行政區"
             value={filters.postCode}
             onChange={(e) => onUpdateFilters({ postCode: e.target.value, sid: '' })}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
           >
             <option value="">全區（不限行政區）</option>
             {areas.map((area) => (
@@ -167,20 +127,25 @@ export function FilterBar({
             ))}
           </select>
 
-          <select
-            aria-label="選擇生活圈"
-            value={filters.sid}
-            disabled={!filters.postCode || subareas.length === 0}
-            onChange={(e) => onUpdateFilters({ sid: e.target.value })}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 disabled:bg-slate-100 disabled:text-slate-400"
-          >
-            <option value="">全部生活圈</option>
-            {subareas.map((sub) => (
-              <option key={sub.id} value={String(sub.id)}>
-                {sub.name}
-              </option>
-            ))}
-          </select>
+          {showSubareaSelect && (
+            <select
+              aria-label="選擇生活圈"
+              value={filters.sid}
+              onChange={(e) => onUpdateFilters({ sid: e.target.value })}
+              className={`rounded-lg border px-2 py-1 text-xs font-medium outline-none focus:border-indigo-500 ${
+                filters.sid
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-800'
+                  : 'border-slate-300 bg-white text-slate-800'
+              }`}
+            >
+              <option value="">全部生活圈</option>
+              {subareas.map((sub) => (
+                <option key={sub.id} value={String(sub.id)}>
+                  {sub.name}
+                </option>
+              ))}
+            </select>
+          )}
 
           <div className="flex items-center gap-1">
             {ROOM_OPTIONS.map((opt) => {
@@ -190,7 +155,7 @@ export function FilterBar({
                   key={opt.value}
                   type="button"
                   onClick={() => toggleRoom(opt.value)}
-                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  className={`rounded-lg border px-2 py-1 text-xs font-semibold transition ${
                     active
                       ? 'border-indigo-600 bg-indigo-600 text-white'
                       : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-300'
@@ -202,65 +167,80 @@ export function FilterBar({
             })}
           </div>
 
-          <form onSubmit={onSubmitAdvanced} className="flex min-w-[180px] flex-1 items-center gap-1.5">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <input
-                {...register('keyword')}
-                type="text"
-                placeholder="搜尋社區、建商、路名或關鍵字..."
-                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-800 outline-none focus:border-indigo-500"
-              />
-            </div>
-          </form>
+          <div className="relative min-w-[180px] flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              aria-label="搜尋關鍵字"
+              value={filters.keyword}
+              onChange={(e) => onUpdateFilters({ keyword: e.target.value })}
+              placeholder="即時篩選社區、建商、路名或關鍵字..."
+              className="w-full rounded-lg border border-slate-300 bg-white py-1 pr-7 pl-8 text-xs text-slate-800 outline-none focus:border-indigo-500"
+            />
+            {filters.keyword && (
+              <button
+                type="button"
+                aria-label="清除關鍵字"
+                onClick={() => onUpdateFilters({ keyword: '' })}
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
 
           <button
             type="button"
-            onClick={() => setShowAdvanced((prev) => !prev)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-              showAdvanced
-                ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
-                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-            }`}
+            disabled={isScanning}
+            title="忽略快取，強制向公開平台重新抓取最新資料"
+            aria-label="強制重新整理"
+            onClick={() => onTriggerScan(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-60"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            進階
+            <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">{isScanning ? '更新中' : '重新抓取'}</span>
           </button>
 
           <button
             type="button"
             onClick={onResetFilters}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            title="重設所有篩選條件"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800"
           >
-            <X className="h-3.5 w-3.5" />
-            重設
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">重設</span>
           </button>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              disabled={isScanning}
-              onClick={() => onTriggerScan(false)}
-              className="relative inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-60"
-            >
-              <Radar className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
-              {isScanning ? '掃描中…' : '重新掃描'}
-            </button>
-            <button
-              type="button"
-              disabled={isScanning}
-              title="忽略快取，強制重新抓取最新物件"
-              aria-label="強制重新整理六大平台"
-              onClick={() => onTriggerScan(true)}
-              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:border-indigo-300 hover:text-indigo-700 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
         </div>
 
-        {/* Row 2: Tier 0-2 Builders & Subsidiaries + Building Type + Default-ON Parking */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+        {/* Row 2: Instant Quick-Range Popovers (Price, Ping, Age) + Builders + Building Type + Parking */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-1.5">
+          <QuickRangePopover
+            label="總價"
+            unit="萬"
+            min={filters.minPrice}
+            max={filters.maxPrice}
+            presets={PRICE_PRESETS}
+            onChange={({ min, max }) => onUpdateFilters({ minPrice: min, maxPrice: max })}
+          />
+
+          <QuickRangePopover
+            label="坪數"
+            unit="坪"
+            min={filters.minPing}
+            max={filters.maxPing}
+            presets={PING_PRESETS}
+            onChange={({ min, max }) => onUpdateFilters({ minPing: min, maxPing: max })}
+          />
+
+          <QuickRangePopover
+            label="屋齡"
+            unit="年"
+            max={filters.maxAge}
+            singleMaxOnly
+            presets={AGE_PRESETS}
+            onChange={({ max }) => onUpdateFilters({ maxAge: max })}
+          />
+
           <BuilderFilterPopover
             tiers={builderTiersCatalog}
             groups={builderGroupsCatalog}
@@ -270,7 +250,7 @@ export function FilterBar({
             onChange={(patch) => onUpdateFilters(patch)}
           />
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="ml-auto flex flex-wrap items-center gap-1">
             {BUILDING_TYPE_OPTIONS.map((opt) => {
               const active = filters.buildingTypes.includes(opt.value);
               return (
@@ -278,7 +258,7 @@ export function FilterBar({
                   key={opt.value}
                   type="button"
                   onClick={() => toggleBuildingType(opt.value)}
-                  className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
                     active
                       ? 'border-slate-800 bg-slate-800 text-white'
                       : 'border-slate-200 bg-white text-slate-600 hover:border-slate-400'
@@ -297,84 +277,18 @@ export function FilterBar({
                   : '目前已移除車位限制，點擊可重新篩選含車位物件'
               }
               onClick={() => onUpdateFilters({ hasParking: !filters.hasParking })}
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
                 filters.hasParking
                   ? 'border-emerald-600 bg-emerald-600 text-white shadow-2xs hover:bg-emerald-700'
                   : 'border-dashed border-slate-300 bg-slate-50 text-slate-500 hover:border-emerald-400 hover:text-emerald-700'
               }`}
             >
-              <Car className="h-3.5 w-3.5" />
-              {filters.hasParking ? '含車位（預設）' : '不限車位'}
+              <Car className="h-3 w-3" />
+              {filters.hasParking ? '含車位' : '不限車位'}
               {filters.hasParking && <X className="ml-0.5 h-3 w-3 opacity-80" />}
             </button>
           </div>
         </div>
-
-        {/* Row 3 (Collapsible): Price, Ping, Age */}
-        {showAdvanced && (
-          <form
-            onSubmit={onSubmitAdvanced}
-            className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-4"
-          >
-            <div className="flex items-center gap-1.5 text-xs">
-              <span className="w-14 shrink-0 font-semibold text-slate-600">總價(萬)</span>
-              <input
-                {...register('minPrice')}
-                type="number"
-                min={0}
-                placeholder="最低"
-                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 outline-none focus:border-indigo-500"
-              />
-              <span className="text-slate-400">~</span>
-              <input
-                {...register('maxPrice')}
-                type="number"
-                min={0}
-                placeholder="最高"
-                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5 text-xs">
-              <span className="w-14 shrink-0 font-semibold text-slate-600">坪數(坪)</span>
-              <input
-                {...register('minPing')}
-                type="number"
-                min={0}
-                placeholder="最小"
-                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 outline-none focus:border-indigo-500"
-              />
-              <span className="text-slate-400">~</span>
-              <input
-                {...register('maxPing')}
-                type="number"
-                min={0}
-                placeholder="最大"
-                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5 text-xs">
-              <span className="w-14 shrink-0 font-semibold text-slate-600">屋齡上限</span>
-              <input
-                {...register('maxAge')}
-                type="number"
-                min={0}
-                placeholder="如：15 年內"
-                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="submit"
-                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-              >
-                套用並掃描
-              </button>
-            </div>
-          </form>
-        )}
       </div>
     </section>
   );

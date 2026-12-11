@@ -48,6 +48,15 @@ export function ListingDetailDrawer({
     setPhotoIndex(0);
   }, [listing?.id]);
 
+  useEffect(() => {
+    if (!listing) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [listing, onClose]);
+
   if (!listing) return null;
 
   const photos =

@@ -50,6 +50,8 @@ export interface SubareaOptionDto {
   readonly name: string;
   readonly lat: number;
   readonly lng: number;
+  readonly radiusKm?: number;
+  readonly keywords?: readonly string[];
 }
 
 export interface ProblemDetails {

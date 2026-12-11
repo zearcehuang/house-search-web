@@ -268,29 +268,149 @@ export const TAIWAN_DISTRICTS: readonly DistrictGeoRecord[] = [
 
 export const TAIWAN_SUBAREAS_BY_POSTCODE: Readonly<Record<string, readonly SubareaOptionDto[]>> = {
   '242': [
-    { id: 11051, name: '新莊市區生活圈', lat: 25.0438, lng: 121.4514 },
-    { id: 10496, name: '新莊副都心重劃區', lat: 25.0569, lng: 121.4488 },
-    { id: 10495, name: '頭前重劃區', lat: 25.0558, lng: 121.4601 },
-    { id: 10990, name: '民安生活圈', lat: 25.0228, lng: 121.4285 },
-    { id: 10984, name: '迴龍丹鳳生活圈', lat: 25.0257, lng: 121.4162 },
+    {
+      id: 11051,
+      name: '新莊市區生活圈',
+      lat: 25.0438,
+      lng: 121.4514,
+      radiusKm: 2.2,
+      keywords: ['新莊', '中正路', '中港', '幸福', '新泰', '復興', '中華', '自立', '公園', '體育館', '豐年'],
+    },
+    {
+      id: 10496,
+      name: '新莊副都心重劃區',
+      lat: 25.0569,
+      lng: 121.4488,
+      radiusKm: 1.8,
+      keywords: ['副都心', '中央路', '榮華', '富貴', '昌平', '中原', '昌隆', '中信', '中平', '宏匯'],
+    },
+    {
+      id: 10495,
+      name: '頭前重劃區',
+      lat: 25.0558,
+      lng: 121.4601,
+      radiusKm: 1.6,
+      keywords: ['頭前', '福美', '福德', '思源', '化成', '中原東', '幸福東', '頭興'],
+    },
+    {
+      id: 10990,
+      name: '民安生活圈',
+      lat: 25.0228,
+      lng: 121.4285,
+      radiusKm: 1.8,
+      keywords: ['民安', '鴻金寶', '四維', '西盛', '後港', '建安', '建國', '光華', '八德'],
+    },
+    {
+      id: 10984,
+      name: '迴龍丹鳳生活圈',
+      lat: 25.0257,
+      lng: 121.4162,
+      radiusKm: 1.8,
+      keywords: ['迴龍', '丹鳳', '龍安', '富國', '雙鳳', '天祥', '新北大道七段', '壽山'],
+    },
   ],
   '407': [
-    { id: 20101, name: '七期重劃區', lat: 24.1618, lng: 120.6462 },
-    { id: 20102, name: '水湳經貿園區', lat: 24.1862, lng: 120.6545 },
-    { id: 20103, name: '逢甲生活圈', lat: 24.1785, lng: 120.6468 },
+    {
+      id: 20101,
+      name: '七期重劃區',
+      lat: 24.1618,
+      lng: 120.6462,
+      radiusKm: 2.0,
+      keywords: ['七期', '市政', '惠中', '惠來', '市政北', '朝富', '河南', '台灣大道三段', '歌劇院', '新光'],
+    },
+    {
+      id: 20102,
+      name: '水湳經貿園區',
+      lat: 24.1862,
+      lng: 120.6545,
+      radiusKm: 2.2,
+      keywords: ['水湳', '經貿', '中央公園', '中清', '凱旋', '大鵬', '敦化', '黎明路三段'],
+    },
+    {
+      id: 20103,
+      name: '逢甲生活圈',
+      lat: 24.1785,
+      lng: 120.6468,
+      radiusKm: 1.8,
+      keywords: ['逢甲', '福星', '西屯路', '青海', '至善', '烈美', '上石', '文華'],
+    },
   ],
   '406': [
-    { id: 20201, name: '十四期重劃區', lat: 24.1905, lng: 120.6845 },
-    { id: 20202, name: '機捷特區', lat: 24.1932, lng: 120.7061 },
-    { id: 20203, name: '單元十二重劃區', lat: 24.1796, lng: 120.7034 },
+    {
+      id: 20201,
+      name: '十四期重劃區',
+      lat: 24.1905,
+      lng: 120.6845,
+      radiusKm: 2.2,
+      keywords: ['十四期', '14期', '崇德', '松竹', '山西', '梅川', '仁平', '洲際', '環中'],
+    },
+    {
+      id: 20202,
+      name: '機捷特區',
+      lat: 24.1932,
+      lng: 120.7061,
+      radiusKm: 1.8,
+      keywords: ['機捷', '敦富', '南興', '北屯總站', '好市多', '碧柳', '溝背'],
+    },
+    {
+      id: 20203,
+      name: '單元十二重劃區',
+      lat: 24.1796,
+      lng: 120.7034,
+      radiusKm: 1.8,
+      keywords: ['單元十二', '單元12', '南興', '松竹五路', '軍福', '旱溪', '葳格'],
+    },
   ],
   '408': [
-    { id: 20301, name: '單元二重劃區', lat: 24.1489, lng: 120.6295 },
-    { id: 20302, name: '八期重劃區', lat: 24.1328, lng: 120.6476 },
+    {
+      id: 20301,
+      name: '單元二重劃區',
+      lat: 24.1489,
+      lng: 120.6295,
+      radiusKm: 2.0,
+      keywords: ['單元二', '單元2', '公益路二段', '龍富', '益豐', '黎明路', '市政南'],
+    },
+    {
+      id: 20302,
+      name: '八期重劃區',
+      lat: 24.1328,
+      lng: 120.6476,
+      radiusKm: 1.8,
+      keywords: ['八期', '8期', '文心南', '豐樂', '向心南', '永春東', '好市多', '迪卡儂'],
+    },
   ],
-  '403': [{ id: 20401, name: '草悟道生活圈', lat: 24.1465, lng: 120.6632 }],
-  '414': [{ id: 20501, name: '烏日高鐵特區', lat: 24.1112, lng: 120.6148 }],
+  '403': [
+    {
+      id: 20401,
+      name: '草悟道生活圈',
+      lat: 24.1465,
+      lng: 120.6632,
+      radiusKm: 1.8,
+      keywords: ['草悟道', '勤美', '公益', '中興街', '美村', '公正', '向上', '英才', '台灣大道二段'],
+    },
+  ],
+  '414': [
+    {
+      id: 20501,
+      name: '烏日高鐵特區',
+      lat: 24.1112,
+      lng: 120.6148,
+      radiusKm: 2.2,
+      keywords: ['高鐵', '三榮', '健行', '站區', '學田', '榮和', '林新'],
+    },
+  ],
 };
+
+export function findSubareaById(sid?: string): SubareaOptionDto | undefined {
+  if (!sid) return undefined;
+  const numId = Number(sid);
+  if (!Number.isInteger(numId)) return undefined;
+  for (const list of Object.values(TAIWAN_SUBAREAS_BY_POSTCODE)) {
+    const hit = list.find((s) => s.id === numId);
+    if (hit) return hit;
+  }
+  return undefined;
+}
 
 export function getCityMeta(cityCode: string): CityGeoMeta {
   return TAIWAN_CITY_META[cityCode] ?? TAIWAN_CITY_META.F;
@@ -323,7 +443,7 @@ export function findDistrictRecord(
   return undefined;
 }
 
-function approxDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+export function approxDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const rad = Math.PI / 180;
   const dLat = (lat2 - lat1) * 111.0;
   const dLng = (lng2 - lng1) * 111.0 * Math.cos(((lat1 + lat2) / 2) * rad);

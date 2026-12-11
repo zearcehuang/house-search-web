@@ -29,12 +29,21 @@ export interface PortalFetchOutcome {
   readonly searchUrl: string;
   readonly message: string;
   readonly durationMs: number;
+  readonly page?: number;
+  readonly pagesFetched?: number;
+  readonly hasMore?: boolean;
+  readonly estimatedTotal?: number;
+  readonly cached?: boolean;
+  readonly stale?: boolean;
 }
 
 export interface IPortalAdapter {
   readonly meta: PortalMetaDto;
-  buildSearchUrl(query: PortalScanQuery): string;
+  buildSearchUrl(query: PortalScanQuery, page?: number): string;
+  /** Canonical cache key including only query fields that actually change upstream results for this portal. */
+  buildCacheKey?(query: PortalScanQuery, page: number): string;
   fetchLive(query: PortalScanQuery): Promise<PortalFetchOutcome>;
+  fetchPage?(query: PortalScanQuery, page: number, signal?: AbortSignal): Promise<PortalFetchOutcome>;
 }
 
 export const PORTAL_CITY_INFO: Readonly<Record<string, CityGeoMeta>> = TAIWAN_CITY_META;
@@ -51,6 +60,23 @@ export function decodeUnicodeEscapes(input: string): string {
   return input
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/\\\//g, '/');
+}
+
+export function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .trim();
+}
+
+export function stripHtmlTags(input: string): string {
+  return decodeHtmlEntities(input.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
 }
 
 export function parseLayoutText(text: string): {
@@ -78,12 +104,16 @@ export function inferBuildingCategory(label: string): number {
 
 export async function fetchPortalHtml(
   url: string,
-  timeoutMs = env.UPSTREAM_TIMEOUT_MS
+  timeoutMs = env.UPSTREAM_TIMEOUT_MS,
+  externalSignal?: AbortSignal
 ): Promise<{
   readonly status: number;
   readonly html: string;
   readonly isCloudflareBlock: boolean;
 }> {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = externalSignal ? AbortSignal.any([timeoutSignal, externalSignal]) : timeoutSignal;
+
   const response = await fetch(url, {
     method: 'GET',
     headers: {
@@ -92,7 +122,7 @@ export async function fetchPortalHtml(
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     },
-    signal: AbortSignal.timeout(timeoutMs),
+    signal,
   });
 
   const html = await response.text();

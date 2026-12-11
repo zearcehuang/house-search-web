@@ -1,4 +1,5 @@
 import { Heart, Trash2, X } from 'lucide-react';
+import { useEffect } from 'react';
 import type { Listing } from '../types/housing';
 import { formatLayout, formatPing, formatPrice, getBuilderTierMeta } from '../utils/formatters';
 
@@ -17,6 +18,15 @@ export function FavoritesDrawer({
   onSelectListing,
   onRemoveFavorite,
 }: FavoritesDrawerProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (

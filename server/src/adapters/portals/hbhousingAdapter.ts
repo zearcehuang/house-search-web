@@ -12,9 +12,11 @@ import {
 } from './portalAdapter.js';
 
 const HBH_TIMEOUT_MS = 6500;
+const HBH_PAGE_SIZE = 10;
 
 /**
- * 住商不動產 Adapter: parses public Nuxt 3 __NUXT_DATA__ devalue payload from hbhousing.com.tw.
+ * 住商不動產 Adapter: parses public Nuxt 3 __NUXT_DATA__ devalue payload from hbhousing.com.tw,
+ * using verified zip-code district paths and `/{page}-page` pagination.
  */
 export class HbhousingAdapter implements IPortalAdapter {
   readonly meta = {
@@ -23,89 +25,108 @@ export class HbhousingAdapter implements IPortalAdapter {
     shortName: '住商',
     domain: 'www.hbhousing.com.tw',
     supportsLiveSsr: true,
+    pageSize: HBH_PAGE_SIZE,
   };
 
-  buildSearchUrl(query: PortalScanQuery): string {
+  buildSearchUrl(query: PortalScanQuery, page = 1): string {
     const city = resolveCityInfo(query.cityCode);
     const district = resolveDistrictInfo(query.cityCode, query.postCode, query.districtName);
-    const regionSegment = district
-      ? `${encodeURIComponent(city.name)}/${encodeURIComponent(district.name)}`
-      : encodeURIComponent(city.name);
-    return `https://www.hbhousing.com.tw/BuyHouse/${regionSegment}/`;
+    const segments: string[] = [encodeURIComponent(city.name)];
+    if (district?.postCode) {
+      segments.push(encodeURIComponent(district.postCode));
+    }
+    if (page > 1) {
+      segments.push(`${page}-page`);
+    }
+    return `https://www.hbhousing.com.tw/buyhouse/${segments.join('/')}`;
   }
 
-  async fetchLive(query: PortalScanQuery): Promise<PortalFetchOutcome> {
+  buildCacheKey(query: PortalScanQuery, page: number): string {
+    // Hbhousing SSR only depends on city, postCode, and page; all other filters run locally.
+    return JSON.stringify({
+      id: this.meta.id,
+      cityCode: query.cityCode,
+      postCode: query.postCode ?? '',
+      page,
+    });
+  }
+
+  fetchLive(query: PortalScanQuery): Promise<PortalFetchOutcome> {
+    return this.fetchPage(query, 1);
+  }
+
+  async fetchPage(
+    query: PortalScanQuery,
+    page: number,
+    signal?: AbortSignal
+  ): Promise<PortalFetchOutcome> {
     const started = Date.now();
-    const searchUrl = this.buildSearchUrl(query);
+    const pageUrl = this.buildSearchUrl(query, page);
+    const displayUrl = this.buildSearchUrl(query, 1);
     const city = resolveCityInfo(query.cityCode);
     const district = resolveDistrictInfo(query.cityCode, query.postCode, query.districtName);
 
     try {
-      const { status, html, isCloudflareBlock } = await fetchPortalHtml(searchUrl, HBH_TIMEOUT_MS);
+      const { status, html, isCloudflareBlock } = await fetchPortalHtml(
+        pageUrl,
+        HBH_TIMEOUT_MS,
+        signal
+      );
       if (isCloudflareBlock) {
         return {
           id: this.meta.id,
           name: this.meta.name,
           status: 'blocked',
           items: [],
-          searchUrl,
+          searchUrl: displayUrl,
           message: `住商不動產回應 HTTP ${status}（防護限制），請點擊直連搜尋`,
           durationMs: Date.now() - started,
+          page,
+          hasMore: false,
         };
       }
 
-      let items: PortalListingRaw[] = [];
-      if (status === 200) {
-        items = parseHbhousingNuxtHtml(
-          html,
-          query.cityCode,
-          city.name,
-          district?.lat ?? city.lat,
-          district?.lng ?? city.lng
-        );
-      }
-
-      // If district URL returned empty or non-200, try city-level URL once and filter by district.
-      if (items.length === 0 && district) {
-        const cityUrl = `https://www.hbhousing.com.tw/BuyHouse/${encodeURIComponent(city.name)}/`;
-        const fallbackRes = await fetchPortalHtml(cityUrl, HBH_TIMEOUT_MS);
-        if (fallbackRes.status === 200 && !fallbackRes.isCloudflareBlock) {
-          const cityItems = parseHbhousingNuxtHtml(
-            fallbackRes.html,
-            query.cityCode,
-            city.name,
-            district.lat,
-            district.lng
-          );
-          items = cityItems.filter(
-            (i) => !i.district || i.district === district.name || i.address.includes(district.name)
-          );
-        }
-      }
-
-      if (status !== 200 && items.length === 0) {
+      if (status !== 200) {
         return {
           id: this.meta.id,
           name: this.meta.name,
           status: 'error',
           items: [],
-          searchUrl,
+          searchUrl: displayUrl,
           message: `住商不動產回應 HTTP ${status}`,
           durationMs: Date.now() - started,
+          page,
+          hasMore: false,
         };
       }
+
+      const parsed = parseHbhousingNuxtPayload(
+        html,
+        query.cityCode,
+        city.name,
+        district?.lat ?? city.lat,
+        district?.lng ?? city.lng
+      );
+
+      const hasMore =
+        parsed.estimatedTotal !== undefined
+          ? page * HBH_PAGE_SIZE < parsed.estimatedTotal
+          : parsed.items.length >= HBH_PAGE_SIZE;
 
       return {
         id: this.meta.id,
         name: this.meta.name,
-        status: items.length > 0 ? 'live' : 'csr-only',
-        items,
-        searchUrl,
+        status: parsed.items.length > 0 ? 'live' : 'csr-only',
+        items: parsed.items,
+        searchUrl: displayUrl,
         message:
-          items.length > 0
-            ? `已即時擷取 ${items.length} 筆住商公開物件`
+          parsed.items.length > 0
+            ? `已即時擷取 ${parsed.items.length} 筆住商公開物件`
             : '此區域目前住商列表無公開物件，可點擊直連瀏覽',
         durationMs: Date.now() - started,
+        page,
+        hasMore,
+        estimatedTotal: parsed.estimatedTotal,
       };
     } catch (error) {
       return {
@@ -113,9 +134,11 @@ export class HbhousingAdapter implements IPortalAdapter {
         name: this.meta.name,
         status: 'error',
         items: [],
-        searchUrl,
+        searchUrl: displayUrl,
         message: error instanceof Error ? error.message : '連線逾時',
         durationMs: Date.now() - started,
+        page,
+        hasMore: false,
       };
     }
   }
@@ -161,23 +184,23 @@ function asNumber(v: unknown): number | null {
   return null;
 }
 
-export function parseHbhousingNuxtHtml(
+function parseHbhousingNuxtPayload(
   html: string,
   cityCode: string,
   cityName: string,
   defaultLat: number,
   defaultLng: number
-): PortalListingRaw[] {
+): { readonly items: PortalListingRaw[]; readonly estimatedTotal?: number } {
   const match = html.match(/<script[^>]*id="__NUXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-  if (!match?.[1]) return [];
+  if (!match?.[1]) return { items: [] };
 
   let pool: unknown[];
   try {
     const parsed = JSON.parse(match[1]) as unknown;
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return { items: [] };
     pool = parsed;
   } catch {
-    return [];
+    return { items: [] };
   }
 
   const container = pool.find(
@@ -188,10 +211,13 @@ export function parseHbhousingNuxtHtml(
       'buyHouseListDatas' in (entry as Record<string, unknown>)
   ) as Record<string, unknown> | undefined;
 
-  if (!container) return [];
+  if (!container) return { items: [] };
 
+  const cntsVal = asNumber(hydrateDevalueIndex(pool, container.cnts));
   const resolvedList = hydrateDevalueIndex(pool, container.buyHouseListDatas);
-  if (!Array.isArray(resolvedList)) return [];
+  if (!Array.isArray(resolvedList)) {
+    return { items: [], estimatedTotal: cntsVal ?? undefined };
+  }
 
   const results: PortalListingRaw[] = [];
   for (const raw of resolvedList) {
@@ -259,7 +285,7 @@ export function parseHbhousingNuxtHtml(
       title,
       url: sn
         ? `https://www.hbhousing.com.tw/detail/?sn=${encodeURIComponent(sn)}`
-        : 'https://www.hbhousing.com.tw/BuyHouse/',
+        : 'https://www.hbhousing.com.tw/buyhouse/',
       communityName,
       builderName: null,
       city: cityName,
@@ -287,5 +313,15 @@ export function parseHbhousingNuxtHtml(
     });
   }
 
-  return results;
+  return { items: results, estimatedTotal: cntsVal ?? undefined };
+}
+
+export function parseHbhousingNuxtHtml(
+  html: string,
+  cityCode: string,
+  cityName: string,
+  defaultLat: number,
+  defaultLng: number
+): PortalListingRaw[] {
+  return parseHbhousingNuxtPayload(html, cityCode, cityName, defaultLat, defaultLng).items;
 }

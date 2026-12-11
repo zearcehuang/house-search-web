@@ -1,5 +1,4 @@
 import {
-  fetchPortalHtml,
   resolveCityInfo,
   resolveDistrictInfo,
   type IPortalAdapter,
@@ -8,8 +7,8 @@ import {
 } from './portalAdapter.js';
 
 /**
- * 樂屋網 Adapter: builds accurate pre-filled search URL and politely checks availability.
- * Never bypasses Cloudflare challenges; reports transparent status + direct link if gated.
+ * 樂屋網 Adapter: builds accurate pre-filled search URL in 0ms without wasting upstream HTTP probes.
+ * Strictly never bypasses Cloudflare challenges.
  */
 export class RakuyaPortalAdapter implements IPortalAdapter {
   readonly meta = {
@@ -37,46 +36,21 @@ export class RakuyaPortalAdapter implements IPortalAdapter {
   }
 
   async fetchLive(query: PortalScanQuery): Promise<PortalFetchOutcome> {
-    const started = Date.now();
-    const searchUrl = this.buildSearchUrl(query);
-    try {
-      const { status, isCloudflareBlock } = await fetchPortalHtml(searchUrl);
-      if (isCloudflareBlock) {
-        return {
-          id: this.meta.id,
-          name: this.meta.name,
-          status: 'blocked',
-          items: [],
-          searchUrl,
-          message: `樂屋網啟用 Cloudflare 防護（HTTP ${status}），點擊右側直連可直接開啟預填條件頁`,
-          durationMs: Date.now() - started,
-        };
-      }
-      return {
-        id: this.meta.id,
-        name: this.meta.name,
-        status: 'csr-only',
-        items: [],
-        searchUrl,
-        message: '樂屋網需於瀏覽器端載入清單，點擊右側直連即可查看預填篩選結果',
-        durationMs: Date.now() - started,
-      };
-    } catch (error) {
-      return {
-        id: this.meta.id,
-        name: this.meta.name,
-        status: 'error',
-        items: [],
-        searchUrl,
-        message: error instanceof Error ? error.message : '連線逾時',
-        durationMs: Date.now() - started,
-      };
-    }
+    return {
+      id: this.meta.id,
+      name: this.meta.name,
+      status: 'csr-only',
+      items: [],
+      searchUrl: this.buildSearchUrl(query),
+      message: '樂屋網採 Cloudflare 防護，點擊直連可直接開啟預填條件頁',
+      durationMs: 0,
+      hasMore: false,
+    };
   }
 }
 
 /**
- * 信義房屋 Adapter: builds accurate Sinyi pre-filled URL and checks SSR availability.
+ * 信義房屋 Adapter: builds accurate Sinyi pre-filled URL in 0ms without blocking scan latency.
  */
 export class SinyiPortalAdapter implements IPortalAdapter {
   readonly meta = {
@@ -101,46 +75,21 @@ export class SinyiPortalAdapter implements IPortalAdapter {
   }
 
   async fetchLive(query: PortalScanQuery): Promise<PortalFetchOutcome> {
-    const started = Date.now();
-    const searchUrl = this.buildSearchUrl(query);
-    try {
-      const { status, isCloudflareBlock } = await fetchPortalHtml(searchUrl);
-      if (isCloudflareBlock) {
-        return {
-          id: this.meta.id,
-          name: this.meta.name,
-          status: 'blocked',
-          items: [],
-          searchUrl,
-          message: `信義房屋防護限制（HTTP ${status}），請點擊直連檢視`,
-          durationMs: Date.now() - started,
-        };
-      }
-      return {
-        id: this.meta.id,
-        name: this.meta.name,
-        status: 'csr-only',
-        items: [],
-        searchUrl,
-        message: '信義列表 API 採瀏覽器端動態 Token 載入，點擊右側直連即可開啟預填搜尋頁',
-        durationMs: Date.now() - started,
-      };
-    } catch (error) {
-      return {
-        id: this.meta.id,
-        name: this.meta.name,
-        status: 'error',
-        items: [],
-        searchUrl,
-        message: error instanceof Error ? error.message : '連線逾時',
-        durationMs: Date.now() - started,
-      };
-    }
+    return {
+      id: this.meta.id,
+      name: this.meta.name,
+      status: 'csr-only',
+      items: [],
+      searchUrl: this.buildSearchUrl(query),
+      message: '信義列表 API 採瀏覽器端動態 Token 載入，點擊直連即可開啟預填搜尋頁',
+      durationMs: 0,
+      hasMore: false,
+    };
   }
 }
 
 /**
- * 永慶房仲網 Adapter: builds Yungching region/district pre-filled URL.
+ * 永慶房仲網 Adapter: builds Yungching region/district pre-filled URL in 0ms.
  */
 export class YungchingPortalAdapter implements IPortalAdapter {
   readonly meta = {
@@ -163,46 +112,21 @@ export class YungchingPortalAdapter implements IPortalAdapter {
   }
 
   async fetchLive(query: PortalScanQuery): Promise<PortalFetchOutcome> {
-    const started = Date.now();
-    const searchUrl = this.buildSearchUrl(query);
-    try {
-      const { status, isCloudflareBlock } = await fetchPortalHtml(searchUrl);
-      if (isCloudflareBlock) {
-        return {
-          id: this.meta.id,
-          name: this.meta.name,
-          status: 'blocked',
-          items: [],
-          searchUrl,
-          message: `永慶房仲網防護限制（HTTP ${status}），請點擊直連檢視`,
-          durationMs: Date.now() - started,
-        };
-      }
-      return {
-        id: this.meta.id,
-        name: this.meta.name,
-        status: 'csr-only',
-        items: [],
-        searchUrl,
-        message: '永慶列表採前端 Angular 非同步載入，點擊右側直連即可開啟預填條件搜尋頁',
-        durationMs: Date.now() - started,
-      };
-    } catch (error) {
-      return {
-        id: this.meta.id,
-        name: this.meta.name,
-        status: 'error',
-        items: [],
-        searchUrl,
-        message: error instanceof Error ? error.message : '連線逾時',
-        durationMs: Date.now() - started,
-      };
-    }
+    return {
+      id: this.meta.id,
+      name: this.meta.name,
+      status: 'csr-only',
+      items: [],
+      searchUrl: this.buildSearchUrl(query),
+      message: '永慶列表採前端非同步載入（永慶系物件亦同步涵蓋於好房網），點擊直連前往官網',
+      durationMs: 0,
+      hasMore: false,
+    };
   }
 }
 
 /**
- * 東森房屋 Adapter: builds Etwarm pre-filled buy search URL.
+ * 東森房屋 Adapter: builds Etwarm pre-filled buy search URL in 0ms.
  */
 export class EtwarmPortalAdapter implements IPortalAdapter {
   readonly meta = {
@@ -228,40 +152,15 @@ export class EtwarmPortalAdapter implements IPortalAdapter {
   }
 
   async fetchLive(query: PortalScanQuery): Promise<PortalFetchOutcome> {
-    const started = Date.now();
-    const searchUrl = this.buildSearchUrl(query);
-    try {
-      const { status, isCloudflareBlock } = await fetchPortalHtml(searchUrl);
-      if (isCloudflareBlock) {
-        return {
-          id: this.meta.id,
-          name: this.meta.name,
-          status: 'blocked',
-          items: [],
-          searchUrl,
-          message: `東森房屋防護限制（HTTP ${status}），請點擊直連檢視`,
-          durationMs: Date.now() - started,
-        };
-      }
-      return {
-        id: this.meta.id,
-        name: this.meta.name,
-        status: 'csr-only',
-        items: [],
-        searchUrl,
-        message: '東森房屋採前端動態渲染清單，點擊右側直連即可開啟預填搜尋頁',
-        durationMs: Date.now() - started,
-      };
-    } catch (error) {
-      return {
-        id: this.meta.id,
-        name: this.meta.name,
-        status: 'error',
-        items: [],
-        searchUrl,
-        message: error instanceof Error ? error.message : '連線逾時',
-        durationMs: Date.now() - started,
-      };
-    }
+    return {
+      id: this.meta.id,
+      name: this.meta.name,
+      status: 'csr-only',
+      items: [],
+      searchUrl: this.buildSearchUrl(query),
+      message: '東森房屋採前端動態渲染清單，點擊直連即可開啟預填搜尋頁',
+      durationMs: 0,
+      hasMore: false,
+    };
   }
 }

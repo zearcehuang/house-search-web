@@ -17,9 +17,11 @@ interface Nuxt2Payload {
   readonly env: ReadonlyMap<string, unknown>;
 }
 
+const FIVE_NINE_ONE_PAGE_SIZE = 30;
+const FIVE_NINE_ONE_TIMEOUT_MS = 7000;
+
 /**
- * 591 售屋網 Adapter: safely decodes Nuxt 2 IIFE variable compression from sale.591.com.tw
- * without eval(), skipping Taipei sidebar recommendations and new-build ads.
+ * 591 售屋網 Adapter: decodes Nuxt 2 IIFE payload safely without eval() and supports firstRow pagination.
  */
 export class FiveNineOneAdapter implements IPortalAdapter {
   readonly meta = {
@@ -28,9 +30,10 @@ export class FiveNineOneAdapter implements IPortalAdapter {
     shortName: '591',
     domain: 'sale.591.com.tw',
     supportsLiveSsr: true,
+    pageSize: FIVE_NINE_ONE_PAGE_SIZE,
   };
 
-  buildSearchUrl(query: PortalScanQuery): string {
+  buildSearchUrl(query: PortalScanQuery, page = 1): string {
     const city = resolveCityInfo(query.cityCode);
     const district = resolveDistrictInfo(query.cityCode, query.postCode, query.districtName);
     const params = new URLSearchParams({
@@ -54,27 +57,60 @@ export class FiveNineOneAdapter implements IPortalAdapter {
     if (query.hasParking) {
       params.set('other', 'carport');
     }
+    if (page > 1) {
+      params.set('firstRow', String((page - 1) * FIVE_NINE_ONE_PAGE_SIZE));
+    }
 
     return `https://sale.591.com.tw/?${params.toString()}`;
   }
 
-  async fetchLive(query: PortalScanQuery): Promise<PortalFetchOutcome> {
+  buildCacheKey(query: PortalScanQuery, page: number): string {
+    return JSON.stringify({
+      id: this.meta.id,
+      cityCode: query.cityCode,
+      postCode: query.postCode ?? '',
+      rooms: [...query.rooms].sort((a, b) => a - b),
+      hasParking: query.hasParking,
+      minPrice: query.minPrice ?? '',
+      maxPrice: query.maxPrice ?? '',
+      minPing: query.minPing ?? '',
+      maxPing: query.maxPing ?? '',
+      page,
+    });
+  }
+
+  fetchLive(query: PortalScanQuery): Promise<PortalFetchOutcome> {
+    return this.fetchPage(query, 1);
+  }
+
+  async fetchPage(
+    query: PortalScanQuery,
+    page: number,
+    signal?: AbortSignal
+  ): Promise<PortalFetchOutcome> {
     const started = Date.now();
-    const searchUrl = this.buildSearchUrl(query);
+    const pageUrl = this.buildSearchUrl(query, page);
+    const displayUrl = this.buildSearchUrl(query, 1);
     const city = resolveCityInfo(query.cityCode);
     const district = resolveDistrictInfo(query.cityCode, query.postCode, query.districtName);
 
     try {
-      const { status, html, isCloudflareBlock } = await fetchPortalHtml(searchUrl);
+      const { status, html, isCloudflareBlock } = await fetchPortalHtml(
+        pageUrl,
+        FIVE_NINE_ONE_TIMEOUT_MS,
+        signal
+      );
       if (isCloudflareBlock) {
         return {
           id: this.meta.id,
           name: this.meta.name,
           status: 'blocked',
           items: [],
-          searchUrl,
+          searchUrl: displayUrl,
           message: `591 回應 HTTP ${status}（防護限制），請點擊直連前往預填搜尋頁`,
           durationMs: Date.now() - started,
+          page,
+          hasMore: false,
         };
       }
 
@@ -84,12 +120,15 @@ export class FiveNineOneAdapter implements IPortalAdapter {
           name: this.meta.name,
           status: 'error',
           items: [],
-          searchUrl,
+          searchUrl: displayUrl,
           message: `591 回應 HTTP ${status}`,
           durationMs: Date.now() - started,
+          page,
+          hasMore: false,
         };
       }
 
+      const estimatedTotal = extract591TotalCount(html);
       const items = parse591SsrHtml(html, {
         cityCode: query.cityCode,
         cityName: city.name,
@@ -100,17 +139,25 @@ export class FiveNineOneAdapter implements IPortalAdapter {
         upstreamParkingFiltered: query.hasParking,
       });
 
+      const hasMore =
+        estimatedTotal !== undefined
+          ? page * FIVE_NINE_ONE_PAGE_SIZE < estimatedTotal
+          : items.length >= 25;
+
       return {
         id: this.meta.id,
         name: this.meta.name,
         status: items.length > 0 ? 'live' : 'csr-only',
         items,
-        searchUrl,
+        searchUrl: displayUrl,
         message:
           items.length > 0
             ? `已即時擷取 ${items.length} 筆 591 公開物件`
             : '此條件目前 591 查無公開物件，可放寬條件或直連檢視',
         durationMs: Date.now() - started,
+        page,
+        hasMore,
+        estimatedTotal,
       };
     } catch (error) {
       return {
@@ -118,12 +165,21 @@ export class FiveNineOneAdapter implements IPortalAdapter {
         name: this.meta.name,
         status: 'error',
         items: [],
-        searchUrl,
+        searchUrl: displayUrl,
         message: error instanceof Error ? error.message : '連線逾時',
         durationMs: Date.now() - started,
+        page,
+        hasMore: false,
       };
     }
   }
+}
+
+function extract591TotalCount(html: string): number | undefined {
+  const match = html.match(/Total\s*:\s*["']?([\d,]+)["']?/);
+  if (!match?.[1]) return undefined;
+  const parsed = Number(match[1].replace(/,/g, ''));
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
 /**
@@ -339,7 +395,7 @@ export function parse591SsrHtml(html: string, opts: Parse591Options): PortalList
       tags,
     });
 
-    if (results.length >= 30) break;
+    if (results.length >= 35) break;
   }
 
   return results;

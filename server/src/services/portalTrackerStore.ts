@@ -19,6 +19,7 @@ interface TrackerFileSchema {
 }
 
 const NEW_LISTING_WINDOW_MS = 72 * 60 * 60 * 1000;
+const PERSIST_DEBOUNCE_MS = 1500;
 
 export interface TrackerEvaluation {
   readonly isNew: boolean;
@@ -30,11 +31,15 @@ export interface TrackerEvaluation {
 
 /**
  * Local JSON file store for tracking first-seen timestamps and price drops across portal scans.
+ * Disk writes are asynchronously debounced so scans never block on file I/O.
  */
 export class PortalTrackerStore {
   private readonly filePath: string;
   private records: Record<string, TrackedListingRecord> = {};
   private loaded = false;
+  private dirty = false;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeWrite: Promise<void> | null = null;
 
   constructor(filePath = path.resolve(process.cwd(), 'data', 'portal-tracker.json')) {
     this.filePath = filePath;
@@ -66,6 +71,7 @@ export class PortalTrackerStore {
     const nowIso = now.toISOString();
     const nowMs = now.getTime();
     const evaluations = new Map<string, TrackerEvaluation>();
+    let mutated = false;
 
     for (const entry of entries) {
       const existing = this.records[entry.dedupeKey];
@@ -80,6 +86,7 @@ export class PortalTrackerStore {
           seenPortals: Array.from(new Set(entry.portalIds)),
         };
         this.records[entry.dedupeKey] = record;
+        mutated = true;
         evaluations.set(entry.dedupeKey, {
           isNew: true,
           isPriceDropped: false,
@@ -98,15 +105,22 @@ export class PortalTrackerStore {
       const firstSeenMs = Date.parse(existing.firstSeenAt);
       const isNew = Number.isFinite(firstSeenMs) && nowMs - firstSeenMs <= NEW_LISTING_WINDOW_MS;
 
-      this.records[entry.dedupeKey] = {
-        dedupeKey: entry.dedupeKey,
-        firstSeenAt: existing.firstSeenAt,
-        lastSeenAt: nowIso,
-        initialPrice: existing.initialPrice,
-        previousPrice,
-        latestPrice: entry.price,
-        seenPortals: Array.from(new Set([...existing.seenPortals, ...entry.portalIds])),
-      };
+      const mergedPortals = Array.from(new Set([...existing.seenPortals, ...entry.portalIds]));
+      const portalsChanged = mergedPortals.length !== existing.seenPortals.length;
+      const priceChanged = entry.price !== existing.latestPrice;
+
+      if (portalsChanged || priceChanged || nowMs - Date.parse(existing.lastSeenAt) > 60_000) {
+        this.records[entry.dedupeKey] = {
+          dedupeKey: entry.dedupeKey,
+          firstSeenAt: existing.firstSeenAt,
+          lastSeenAt: nowIso,
+          initialPrice: existing.initialPrice,
+          previousPrice,
+          latestPrice: entry.price,
+          seenPortals: mergedPortals,
+        };
+        mutated = true;
+      }
 
       evaluations.set(entry.dedupeKey, {
         isNew,
@@ -117,11 +131,45 @@ export class PortalTrackerStore {
       });
     }
 
-    await this.persist();
+    if (mutated) {
+      this.dirty = true;
+      this.schedulePersist();
+    }
+
     return evaluations;
   }
 
-  private async persist(): Promise<void> {
+  private schedulePersist(): void {
+    if (this.persistTimer !== null) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      void this.flush();
+    }, PERSIST_DEBOUNCE_MS);
+    this.persistTimer.unref?.();
+  }
+
+  async flush(): Promise<void> {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    if (!this.dirty) return;
+    if (this.activeWrite) {
+      await this.activeWrite;
+      if (!this.dirty) return;
+    }
+
+    this.dirty = false;
+    const writePromise = this.persistNow().finally(() => {
+      if (this.activeWrite === writePromise) {
+        this.activeWrite = null;
+      }
+    });
+    this.activeWrite = writePromise;
+    await writePromise;
+  }
+
+  private async persistNow(): Promise<void> {
     try {
       const dir = path.dirname(this.filePath);
       await fs.mkdir(dir, { recursive: true });
@@ -130,8 +178,8 @@ export class PortalTrackerStore {
         updatedAt: new Date().toISOString(),
         records: this.records,
       };
-      const tmpPath = `${this.filePath}.tmp`;
-      await fs.writeFile(tmpPath, JSON.stringify(payload, null, 2), 'utf-8');
+      const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
+      await fs.writeFile(tmpPath, JSON.stringify(payload), 'utf-8');
       await fs.rename(tmpPath, this.filePath);
     } catch {
       // Non-fatal: keep in-memory state if local disk write fails.
