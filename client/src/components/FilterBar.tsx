@@ -15,6 +15,7 @@ interface FilterBarProps {
   readonly cityGroups: readonly CityGroup[];
   readonly areas: readonly AreaOption[];
   readonly subareas: readonly SubareaOption[];
+  readonly builderRegionLabel?: string;
   readonly builderTiersCatalog: readonly BuilderTierInfo[];
   readonly builderGroupsCatalog: readonly BuilderGroup[];
   readonly isScanning: boolean;
@@ -66,6 +67,7 @@ export function FilterBar({
   cityGroups,
   areas,
   subareas,
+  builderRegionLabel,
   builderTiersCatalog,
   builderGroupsCatalog,
   isScanning,
@@ -242,6 +244,7 @@ export function FilterBar({
           />
 
           <BuilderFilterPopover
+            regionLabel={builderRegionLabel}
             tiers={builderTiersCatalog}
             groups={builderGroupsCatalog}
             selectedTiers={filters.builderTiers}

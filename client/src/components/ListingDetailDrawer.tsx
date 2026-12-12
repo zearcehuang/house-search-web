@@ -216,6 +216,7 @@ export function ListingDetailDrawer({
                     className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold ${tierMeta.badgeClass}`}
                   >
                     <Award className="h-3.5 w-3.5" />
+                    {listing.builderMatch.regionLabel ? `${listing.builderMatch.regionLabel} ` : ''}
                     {tierMeta.fullLabel}
                   </span>
                 )}

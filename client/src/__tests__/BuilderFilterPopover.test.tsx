@@ -70,4 +70,23 @@ describe('BuilderFilterPopover', () => {
     await user.click(screen.getByRole('button', { name: '清除品牌建商條件' }));
     expect(onChange).toHaveBeenCalledWith({ builderTiers: [], builderIds: [] });
   });
+
+  it('displays active region label in trigger and popover header when regionLabel is provided', async () => {
+    const user = userEvent.setup();
+    render(
+      <BuilderFilterPopover
+        regionLabel="台中／中部"
+        tiers={TIERS}
+        groups={GROUPS}
+        selectedTiers={[]}
+        selectedBuilderIds={[]}
+        includeSubsidiaries={true}
+        onChange={vi.fn()}
+      />
+    );
+
+    const trigger = screen.getByRole('button', { name: /台中／中部品牌建商：不限/ });
+    await user.click(trigger);
+    expect(screen.getByText(/依目前區域獨立分級：台中／中部/)).toBeInTheDocument();
+  });
 });

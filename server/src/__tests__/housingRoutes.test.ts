@@ -35,14 +35,23 @@ describe('Multi-Portal & Locations REST API Routes', () => {
     }
   });
 
-  it('GET /api/v1/builders returns Tier 0-2 groups with subsidiaries', async () => {
+  it('GET /api/v1/builders returns region-scoped Tier 0-2 catalogs for Taichung and Taipei', async () => {
     const { app, cleanup } = await createTestApp();
     try {
-      const res = await request(app).get('/api/v1/builders');
-      expect(res.status).toBe(200);
-      expect(res.body.tiers).toHaveLength(3);
-      expect(res.body.groups.some((g: { id: string }) => g.id === 'lianju')).toBe(true);
-      expect(res.body.groups.some((g: { id: string }) => g.id === 'huiyu')).toBe(true);
+      const taichungRes = await request(app).get('/api/v1/builders?cityCode=B');
+      expect(taichungRes.status).toBe(200);
+      expect(taichungRes.body.activeRegion.id).toBe('taichung');
+      expect(taichungRes.body.tiers).toHaveLength(3);
+      expect(taichungRes.body.regions).toHaveLength(5);
+      expect(taichungRes.body.groups.some((g: { id: string; tier: string }) => g.id === 'lianju' && g.tier === 'tier0')).toBe(true);
+      expect(taichungRes.body.groups.some((g: { id: string; tier: string }) => g.id === 'huaku' && g.tier === 'tier1')).toBe(true);
+      expect(taichungRes.body.groups.some((g: { id: string }) => g.id === 'yuanli')).toBe(false);
+
+      const taipeiRes = await request(app).get('/api/v1/builders?cityCode=F');
+      expect(taipeiRes.status).toBe(200);
+      expect(taipeiRes.body.activeRegion.id).toBe('taipei');
+      expect(taipeiRes.body.groups.some((g: { id: string; tier: string }) => g.id === 'huaku' && g.tier === 'tier0')).toBe(true);
+      expect(taipeiRes.body.groups.some((g: { id: string }) => g.id === 'lianju')).toBe(false);
     } finally {
       await cleanup();
     }

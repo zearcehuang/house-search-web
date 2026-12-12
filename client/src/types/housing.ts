@@ -2,6 +2,13 @@ import type { PortalId, PortalSortOption } from './portal';
 
 export type BuilderTier = 'tier0' | 'tier1' | 'tier2';
 
+export type BuilderRegionId =
+  | 'taipei'
+  | 'taoyuan_hsinchu'
+  | 'taichung'
+  | 'tainan_kaohsiung'
+  | 'national';
+
 export type DataSourceMode = 'auto' | 'live' | 'mock';
 
 export type MapLayerMode = 'listings' | 'communities';
@@ -17,6 +24,7 @@ export interface BuilderSubsidiary {
 
 export interface BuilderGroup {
   readonly id: string;
+  readonly regionId?: BuilderRegionId;
   readonly tier: BuilderTier;
   readonly name: string;
   readonly stockCode?: string;
@@ -32,13 +40,25 @@ export interface BuilderTierInfo {
   readonly description: string;
 }
 
-export interface BuildersCatalogResponse {
+export interface BuilderRegionCatalog {
+  readonly id: BuilderRegionId;
+  readonly label: string;
+  readonly cityCodes: readonly string[];
   readonly tiers: readonly BuilderTierInfo[];
   readonly groups: readonly BuilderGroup[];
 }
 
+export interface BuildersCatalogResponse {
+  readonly activeRegion?: BuilderRegionCatalog;
+  readonly tiers: readonly BuilderTierInfo[];
+  readonly groups: readonly BuilderGroup[];
+  readonly regions?: readonly BuilderRegionCatalog[];
+}
+
 export interface BuilderMatch {
   readonly groupId: string;
+  readonly regionId?: BuilderRegionId;
+  readonly regionLabel?: string;
   readonly tier: BuilderTier;
   readonly groupName: string;
   readonly matchedEntity: string;

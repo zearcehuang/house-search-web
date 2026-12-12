@@ -144,9 +144,15 @@ export function PortalListingCard({
             )}
             {item.builderMatch && tierMeta && (
               <span
+                title={
+                  item.builderMatch.regionLabel
+                    ? `依「${item.builderMatch.regionLabel}」獨立分級評定`
+                    : undefined
+                }
                 className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${tierMeta.badgeClass}`}
               >
                 <Award className="h-3 w-3" />
+                {item.builderMatch.regionLabel ? `${item.builderMatch.regionLabel} ` : ''}
                 {tierMeta.shortLabel} {item.builderMatch.groupName}
                 {item.builderMatch.isSubsidiary
                   ? ` · ${item.builderMatch.matchedEntity}（子公司）`

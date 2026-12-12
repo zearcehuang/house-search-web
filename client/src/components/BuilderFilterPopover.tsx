@@ -1,9 +1,10 @@
-import { Award, Check, ChevronDown, X } from 'lucide-react';
+import { Award, Check, ChevronDown, MapPin, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BuilderGroup, BuilderTier, BuilderTierInfo } from '../types/housing';
 import { getBuilderTierMeta } from '../utils/formatters';
 
 interface BuilderFilterPopoverProps {
+  readonly regionLabel?: string;
   readonly tiers: readonly BuilderTierInfo[];
   readonly groups: readonly BuilderGroup[];
   readonly selectedTiers: readonly BuilderTier[];
@@ -17,6 +18,7 @@ interface BuilderFilterPopoverProps {
 }
 
 export function BuilderFilterPopover({
+  regionLabel,
   tiers,
   groups,
   selectedTiers,
@@ -35,8 +37,15 @@ export function BuilderFilterPopover({
         setOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [open]);
 
   const toggleTier = (tier: BuilderTier) => {
@@ -58,10 +67,16 @@ export function BuilderFilterPopover({
     [groups, activeTab]
   );
 
+  const activeTierInfo = useMemo(
+    () => tiers.find((t) => t.id === activeTab),
+    [tiers, activeTab]
+  );
+
   const selectedCount = selectedTiers.length + selectedBuilderIds.length;
+  const prefixLabel = regionLabel ? `${regionLabel}品牌建商` : '品牌建商';
 
   const summaryLabel = useMemo(() => {
-    if (selectedCount === 0) return '品牌建商：不限';
+    if (selectedCount === 0) return `${prefixLabel}：不限`;
     const parts: string[] = [];
     if (selectedTiers.length > 0) {
       parts.push(selectedTiers.map((t) => getBuilderTierMeta(t).shortLabel).join('・'));
@@ -69,8 +84,8 @@ export function BuilderFilterPopover({
     if (selectedBuilderIds.length > 0) {
       parts.push(`指定 ${selectedBuilderIds.length} 家`);
     }
-    return `品牌建商：${parts.join(' + ')}`;
-  }, [selectedCount, selectedTiers, selectedBuilderIds]);
+    return `${prefixLabel}：${parts.join(' + ')}`;
+  }, [prefixLabel, selectedCount, selectedTiers, selectedBuilderIds]);
 
   return (
     <div ref={containerRef} className="relative inline-flex items-center gap-1">
@@ -107,11 +122,19 @@ export function BuilderFilterPopover({
         <div className="absolute top-full left-0 z-[900] mt-2 w-[min(92vw,680px)] rounded-2xl border border-slate-200 bg-white p-4 shadow-xl">
           <div className="mb-3 flex items-start justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                品牌建商篩選（選填・預設不限）
-              </h3>
-              <p className="text-xs text-slate-500">
-                有需要時可勾選 Tier 0～2 層級或指定特定建商；未勾選時顯示所有建商物件。
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {prefixLabel}篩選（選填・預設不限）
+                </h3>
+                {regionLabel && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                    <MapPin className="h-3 w-3" />
+                    依目前區域獨立分級：{regionLabel}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500">
+                各區域採獨立 T0～T2 口碑分級，不共用同一套等級；切換縣市時自動對應當地建商表。
               </p>
             </div>
             <button
@@ -168,21 +191,26 @@ export function BuilderFilterPopover({
             )}
           </div>
 
-          <div className="mb-3 flex gap-1.5 border-b border-slate-100 pb-2">
-            {tiers.map((tier) => (
-              <button
-                key={tier.id}
-                type="button"
-                onClick={() => setActiveTab(tier.id)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  activeTab === tier.id
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {tier.label}
-              </button>
-            ))}
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+            <div className="flex gap-1.5">
+              {tiers.map((tier) => (
+                <button
+                  key={tier.id}
+                  type="button"
+                  onClick={() => setActiveTab(tier.id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    activeTab === tier.id
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {tier.label}
+                </button>
+              ))}
+            </div>
+            {activeTierInfo && (
+              <span className="text-[11px] text-slate-500">{activeTierInfo.description}</span>
+            )}
           </div>
 
           <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">

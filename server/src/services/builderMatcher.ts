@@ -1,10 +1,17 @@
-import { BUILDER_GROUPS } from '../data/builderRegistry.js';
-import type { BuilderGroupDto, BuilderMatchDto, BuilderTier } from '../types/dto.js';
+import { getBuilderCatalogForCity } from '../data/builderRegistry.js';
+import type {
+  BuilderGroupDto,
+  BuilderMatchDto,
+  BuilderRegionId,
+  BuilderTier,
+} from '../types/dto.js';
 
 export interface ListingTextFields {
   readonly builderName?: string | null;
   readonly communityName?: string | null;
   readonly title?: string | null;
+  readonly cityCode?: string;
+  readonly city?: string;
 }
 
 export interface BuilderFilterCriteria {
@@ -20,19 +27,23 @@ function normalizeText(value: string | null | undefined): string {
 function matchAgainstText(
   text: string,
   groups: readonly BuilderGroupDto[],
+  regionId: BuilderRegionId,
+  regionLabel: string,
   matchedBy: BuilderMatchDto['matchedBy'],
   includeSubsidiaries: boolean
 ): BuilderMatchDto | null {
   if (!text) return null;
 
   for (const group of groups) {
-    // Check subsidiaries first so specific subsidiary labels (e.g., 理仁建設) take precedence over generic names.
+    // Check subsidiaries first so specific subsidiary labels (e.g., 理仁建設) take precedence over parent names.
     if (includeSubsidiaries) {
       for (const sub of group.subsidiaries) {
         const hit = sub.keywords.some((kw) => text.includes(kw.toLowerCase()));
         if (hit) {
           return {
             groupId: group.id,
+            regionId,
+            regionLabel,
             tier: group.tier,
             groupName: group.name,
             matchedEntity: sub.name,
@@ -47,6 +58,8 @@ function matchAgainstText(
     if (parentHit) {
       return {
         groupId: group.id,
+        regionId,
+        regionLabel,
         tier: group.tier,
         groupName: group.name,
         matchedEntity: group.name,
@@ -60,27 +73,51 @@ function matchAgainstText(
 }
 
 /**
- * Matches a listing against the Tier 0-2 builder registry.
- * Priority order: explicit builderName -> communityName -> listing title.
+ * Matches a listing strictly against the brand builder catalog for its resolved region
+ * (determined by cityCode / city). Priority order: builderName -> communityName -> listing title.
  */
 export function matchListingBuilder(
   fields: ListingTextFields,
   includeSubsidiaries = true
 ): BuilderMatchDto | null {
+  const catalog = getBuilderCatalogForCity(fields.cityCode, fields.city);
+  const { id: regionId, label: regionLabel, groups } = catalog;
+
   const builderText = normalizeText(fields.builderName);
-  const byBuilder = matchAgainstText(builderText, BUILDER_GROUPS, 'builder_field', includeSubsidiaries);
+  const byBuilder = matchAgainstText(
+    builderText,
+    groups,
+    regionId,
+    regionLabel,
+    'builder_field',
+    includeSubsidiaries
+  );
   if (byBuilder) return byBuilder;
 
   const communityText = normalizeText(fields.communityName);
-  const byCommunity = matchAgainstText(communityText, BUILDER_GROUPS, 'community_name', includeSubsidiaries);
+  const byCommunity = matchAgainstText(
+    communityText,
+    groups,
+    regionId,
+    regionLabel,
+    'community_name',
+    includeSubsidiaries
+  );
   if (byCommunity) return byCommunity;
 
   const titleText = normalizeText(fields.title);
-  return matchAgainstText(titleText, BUILDER_GROUPS, 'listing_title', includeSubsidiaries);
+  return matchAgainstText(
+    titleText,
+    groups,
+    regionId,
+    regionLabel,
+    'listing_title',
+    includeSubsidiaries
+  );
 }
 
 /**
- * Checks whether a listing satisfies the user's selected builder tiers / specific builder IDs.
+ * Checks whether a listing satisfies the user's selected regional builder tiers / specific builder IDs.
  */
 export function satisfiesBuilderFilter(
   fields: ListingTextFields,

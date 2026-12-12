@@ -1,58 +1,105 @@
 import { describe, expect, it } from 'vitest';
 import { matchListingBuilder, satisfiesBuilderFilter } from '../services/builderMatcher.js';
 
-describe('builderMatcher', () => {
-  it('matches Tier 0 parent builder from community name', () => {
-    const match = matchListingBuilder({ communityName: '龍寶晴臻邸', title: '朝南三房' });
-    expect(match).not.toBeNull();
-    expect(match?.tier).toBe('tier0');
-    expect(match?.groupName).toBe('龍寶建設');
-    expect(match?.isSubsidiary).toBe(false);
-  });
+describe('builderMatcher (region-isolated independent tiering)', () => {
+  it('matches Taichung Tier 0 parent builder and subsidiary strictly in Taichung region', () => {
+    const longbao = matchListingBuilder({
+      cityCode: 'B',
+      communityName: '龍寶晴臻邸',
+      title: '朝南三房',
+    });
+    expect(longbao).not.toBeNull();
+    expect(longbao?.regionId).toBe('taichung');
+    expect(longbao?.regionLabel).toBe('台中／中部');
+    expect(longbao?.tier).toBe('tier0');
+    expect(longbao?.groupName).toBe('龍寶建設');
 
-  it('matches Tier 0 subsidiary (理仁建設 -> 聯聚建設) when includeSubsidiaries is true', () => {
-    const result = satisfiesBuilderFilter(
-      { builderName: '理仁建設股份有限公司', communityName: '理仁柏舍', title: '高樓三房' },
+    const liren = satisfiesBuilderFilter(
+      {
+        city: '台中市',
+        builderName: '理仁建設股份有限公司',
+        communityName: '理仁柏舍',
+        title: '高樓三房',
+      },
       { builderTiers: ['tier0'], builderIds: [], includeSubsidiaries: true }
     );
-    expect(result.matched).toBe(true);
-    expect(result.builderMatch?.groupId).toBe('lianju');
-    expect(result.builderMatch?.matchedEntity).toBe('理仁建設');
-    expect(result.builderMatch?.isSubsidiary).toBe(true);
+    expect(liren.matched).toBe(true);
+    expect(liren.builderMatch?.groupId).toBe('lianju');
+    expect(liren.builderMatch?.isSubsidiary).toBe(true);
   });
 
-  it('excludes subsidiary match when includeSubsidiaries is false', () => {
-    const result = satisfiesBuilderFilter(
-      { builderName: '名軒開發股份有限公司', communityName: '名軒富麗', title: '邊間三房' },
-      { builderTiers: ['tier2'], builderIds: [], includeSubsidiaries: false }
-    );
-    expect(result.matched).toBe(false);
-    expect(result.builderMatch).toBeNull();
+  it('assigns different independent tiers to the same cross-region builder across Taipei vs Taichung', () => {
+    const huakuTaipei = matchListingBuilder({
+      cityCode: 'F',
+      communityName: '華固國家置地',
+      title: '高樓景觀宅',
+    });
+    const huakuTaichung = matchListingBuilder({
+      cityCode: 'B',
+      communityName: '華固頂匯',
+      title: '水湳三房',
+    });
+
+    expect(huakuTaipei?.regionId).toBe('taipei');
+    expect(huakuTaipei?.tier).toBe('tier0');
+    expect(huakuTaichung?.regionId).toBe('taichung');
+    expect(huakuTaichung?.tier).toBe('tier1');
+
+    const kindomTaipei = matchListingBuilder({ city: '新北市', communityName: '冠德鼎苑' });
+    const kindomTaichung = matchListingBuilder({ city: '台中市', communityName: '冠德文心綻' });
+    expect(kindomTaipei?.tier).toBe('tier1');
+    expect(kindomTaichung?.tier).toBe('tier2');
   });
 
-  it('matches Tier 1 subsidiary (惠昇建設 -> 惠宇建設) and Tier 2 subsidiary (潤隆 -> 興富發)', () => {
-    const huiyuSub = matchListingBuilder({ builderName: '惠昇建設', title: '機捷三房' });
-    expect(huiyuSub?.tier).toBe('tier1');
-    expect(huiyuSub?.groupName).toBe('惠宇建設');
-    expect(huiyuSub?.isSubsidiary).toBe(true);
+  it('strictly isolates regions so Taichung-only builders do not match in Taipei and vice versa', () => {
+    const lianjuInTaipei = matchListingBuilder({
+      cityCode: 'F',
+      communityName: '聯聚概念宅',
+      title: '新莊三房',
+    });
+    expect(lianjuInTaipei).toBeNull();
 
-    const runlongSub = matchListingBuilder({ builderName: '潤隆建設', communityName: '市政愛悅' });
-    expect(runlongSub?.tier).toBe('tier2');
-    expect(runlongSub?.groupName).toBe('興富發集團');
-    expect(runlongSub?.isSubsidiary).toBe(true);
+    const yuanliInTaichung = matchListingBuilder({
+      cityCode: 'B',
+      communityName: '元利花園',
+      title: '西屯三房',
+    });
+    expect(yuanliInTaichung).toBeNull();
   });
 
-  it('filters by specific builderIds', () => {
-    const hit = satisfiesBuilderFilter(
-      { communityName: '國泰MOST+', title: '質感兩房' },
-      { builderTiers: [], builderIds: ['cathay'], includeSubsidiaries: true }
-    );
-    expect(hit.matched).toBe(true);
+  it('excludes pure mass-market builders (茂德, 麗寶, 興富發) from T0-T2', () => {
+    expect(matchListingBuilder({ cityCode: 'F', builderName: '茂德建設', title: '新莊兩房' })).toBeNull();
+    expect(matchListingBuilder({ cityCode: 'B', builderName: '興富發建設', title: '市政愛悅' })).toBeNull();
+    expect(matchListingBuilder({ cityCode: 'F', builderName: '名軒開發', title: '麗寶體系' })).toBeNull();
+  });
 
-    const miss = satisfiesBuilderFilter(
-      { communityName: '順天KING’S ROAD', title: '高樓三房' },
-      { builderTiers: [], builderIds: ['cathay'], includeSubsidiaries: true }
+  it('matches Taoyuan/Hsinchu and Tainan/Kaohsiung regional reputation builders', () => {
+    const kunshan = matchListingBuilder({ cityCode: 'J', communityName: '坤山央央' });
+    expect(kunshan?.regionId).toBe('taoyuan_hsinchu');
+    expect(kunshan?.tier).toBe('tier0');
+
+    const huangyuan = matchListingBuilder({ cityCode: 'E', communityName: '皇苑御皇苑' });
+    expect(huangyuan?.regionId).toBe('tainan_kaohsiung');
+    expect(huangyuan?.tier).toBe('tier0');
+
+    const yongxin = matchListingBuilder({ city: '高雄市', builderName: '永信建設' });
+    expect(yongxin?.regionId).toBe('tainan_kaohsiung');
+    expect(yongxin?.tier).toBe('tier2');
+  });
+
+  it('respects includeSubsidiaries=false when filtering', () => {
+    const excluded = satisfiesBuilderFilter(
+      { cityCode: 'B', builderName: '惠昇建設', title: '機捷三房' },
+      { builderTiers: ['tier1'], builderIds: [], includeSubsidiaries: false }
     );
-    expect(miss.matched).toBe(false);
+    expect(excluded.matched).toBe(false);
+    expect(excluded.builderMatch).toBeNull();
+
+    const included = satisfiesBuilderFilter(
+      { cityCode: 'B', builderName: '惠昇建設', title: '機捷三房' },
+      { builderTiers: ['tier1'], builderIds: [], includeSubsidiaries: true }
+    );
+    expect(included.matched).toBe(true);
+    expect(included.builderMatch?.groupId).toBe('huiyu');
   });
 });

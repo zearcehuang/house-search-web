@@ -1,5 +1,8 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { BUILDER_GROUPS } from '../data/builderRegistry.js';
+import {
+  BUILDER_REGION_CATALOGS,
+  getBuilderCatalogForCity,
+} from '../data/builderRegistry.js';
 import {
   getAreasByCityCode,
   getSubareasByPostCode,
@@ -44,15 +47,15 @@ export function createHousingRouter(multiPortalService: MultiPortalScanService):
     });
   });
 
-  // Returns structured Tier 0-2 developer groups and subsidiaries for frontend filters.
-  router.get('/builders', (_req, res) => {
+  // Returns region-scoped Tier 0-2 developer catalogs (optional ?cityCode= selects active region).
+  router.get('/builders', (req, res) => {
+    const cityCode = typeof req.query.cityCode === 'string' ? req.query.cityCode.trim() : undefined;
+    const activeRegion = getBuilderCatalogForCity(cityCode);
     res.json({
-      tiers: [
-        { id: 'tier0', label: 'Tier 0 頂級口碑', description: '頂尖豪宅・極致口碑標竿' },
-        { id: 'tier1', label: 'Tier 1 一線品牌', description: '全國與區域金字招牌建商' },
-        { id: 'tier2', label: 'Tier 2 優質中堅', description: '上市櫃主流與區域口碑建商' },
-      ],
-      groups: BUILDER_GROUPS,
+      activeRegion,
+      tiers: activeRegion.tiers,
+      groups: activeRegion.groups,
+      regions: BUILDER_REGION_CATALOGS,
     });
   });
 

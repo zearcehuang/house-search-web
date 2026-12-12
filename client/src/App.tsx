@@ -147,6 +147,29 @@ export function App() {
     return subareasQuery.data?.items.find((s) => String(s.id) === filters.sid);
   }, [filters.sid, subareasQuery.data]);
 
+  // Resolve region-specific brand builder catalog from the currently selected city.
+  const activeBuilderRegion = useMemo(() => {
+    const regions = buildersQuery.data?.regions ?? [];
+    if (regions.length > 0) {
+      return (
+        regions.find((r) => r.cityCodes.includes(filters.cityCode)) ??
+        regions.find((r) => r.id === 'national') ??
+        regions[0]
+      );
+    }
+    return undefined;
+  }, [buildersQuery.data?.regions, filters.cityCode]);
+
+  // When switching across builder regions, preserve T0-T2 tier selections but drop builderIds not in the new region.
+  useEffect(() => {
+    if (!activeBuilderRegion || filters.builderIds.length === 0) return;
+    const validIds = new Set(activeBuilderRegion.groups.map((g) => g.id));
+    const pruned = filters.builderIds.filter((id) => validIds.has(id));
+    if (pruned.length !== filters.builderIds.length) {
+      updateFilters({ builderIds: pruned });
+    }
+  }, [activeBuilderRegion, filters.builderIds, updateFilters]);
+
   const activeRegionLabel = useMemo(() => {
     let cityName = '';
     for (const group of citiesQuery.data?.items ?? []) {
@@ -278,8 +301,9 @@ export function App() {
         cityGroups={citiesQuery.data?.items ?? []}
         areas={areasQuery.data?.items ?? []}
         subareas={subareasQuery.data?.items ?? []}
-        builderTiersCatalog={buildersQuery.data?.tiers ?? []}
-        builderGroupsCatalog={buildersQuery.data?.groups ?? []}
+        builderRegionLabel={activeBuilderRegion?.label}
+        builderTiersCatalog={activeBuilderRegion?.tiers ?? buildersQuery.data?.tiers ?? []}
+        builderGroupsCatalog={activeBuilderRegion?.groups ?? buildersQuery.data?.groups ?? []}
         isScanning={isScanning}
         onUpdateFilters={handleUpdateFilters}
         onTriggerScan={triggerScan}

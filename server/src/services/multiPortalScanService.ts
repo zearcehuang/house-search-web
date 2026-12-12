@@ -478,6 +478,8 @@ export class MultiPortalScanService {
           builderName: item.builderName,
           communityName: item.communityName,
           title: item.title,
+          cityCode: params.cityCode,
+          city: item.city,
         },
         {
           builderTiers: params.builderTiers,
